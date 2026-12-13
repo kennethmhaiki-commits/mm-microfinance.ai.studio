@@ -29,9 +29,23 @@ import {
   StaffAccount,
   StaffPermission,
 } from '../types';
+import { OFFICIAL_COMPANY_EMAIL } from '../utils/finance';
 import { ALL_STAFF_PERMISSIONS } from '../utils/permissions';
 
 const STORAGE_KEY = 'mm_microfinance_local_v1';
+
+const LEGACY_COMPANY_EMAILS = new Set([
+  'info@mm-microfinance.co.tz',
+  'kennethmhaiki8@gmail.com',
+]);
+
+export function normalizeCompanyEmail(email?: string): string {
+  const cleaned = (email || '').trim();
+  if (!cleaned || LEGACY_COMPANY_EMAILS.has(cleaned.toLowerCase())) {
+    return OFFICIAL_COMPANY_EMAIL;
+  }
+  return cleaned;
+}
 
 export function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -47,7 +61,7 @@ export function defaultCompanySettings(ownerId = 'local'): CompanySettings {
     district: 'TANDAHIMBA',
     region: 'MTAA WA AMANI-MTWARA',
     phone: '0627583847 / 0628007659',
-    email: 'kennethmhaiki8@gmail.com',
+    email: OFFICIAL_COMPANY_EMAIL,
     lenderName: 'Mwanaharusi Said Mzee',
     lenderWitnessName: 'Kenneth Mhaiki',
     defaultPenaltyPercent: 5,
@@ -158,10 +172,7 @@ export function loadLocalStore(): LocalStoreSnapshot {
           !baseCompany.phone || baseCompany.phone === '+255 712 345 678'
             ? '0627583847 / 0628007659'
             : baseCompany.phone,
-        email:
-          !baseCompany.email || baseCompany.email === 'info@mm-microfinance.co.tz'
-            ? 'kennethmhaiki8@gmail.com'
-            : baseCompany.email,
+        email: normalizeCompanyEmail(baseCompany.email),
         region:
           !baseCompany.region ||
           baseCompany.region === 'Mtwara' ||
@@ -279,7 +290,15 @@ export function sanitizeCustomerPayload(cust: Customer, uid: string, isCreate: b
     fullName: ensureMinLen(cust.fullName, 2, 120, 'Mteja'),
     phone: ensureMinLen(cust.phone, 5, 30, '00000'),
     email: clampStr(cust.email, 120),
+    idType: cust.idType === 'nida' || cust.idType === 'employee' ? cust.idType : '',
     idNumber: clampStr(cust.idNumber, 60),
+    idAttachmentName: clampStr(cust.idAttachmentName, 160),
+    idAttachmentDataUrl:
+      typeof cust.idAttachmentDataUrl === 'string' &&
+      (cust.idAttachmentDataUrl.startsWith('data:image/') ||
+        cust.idAttachmentDataUrl.startsWith('data:application/pdf;base64,'))
+        ? cust.idAttachmentDataUrl.slice(0, 350000)
+        : '',
     street: ensureMinLen(cust.street, 2, 100, 'Mtaa'),
     district: ensureMinLen(cust.district, 2, 80, 'TANDAHIMBA'),
     occupation: clampStr(cust.occupation, 100),
@@ -391,7 +410,15 @@ export function sanitizeLoanApplicationPayload(
     fullName: ensureMinLen(app.fullName, 2, 120, 'Mwombaji'),
     phone: ensureMinLen(app.phone, 5, 30, '00000'),
     email: clampStr(app.email, 120),
+    idType: app.idType === 'nida' || app.idType === 'employee' ? app.idType : '',
     idNumber: clampStr(app.idNumber, 60),
+    idAttachmentName: clampStr(app.idAttachmentName, 160),
+    idAttachmentDataUrl:
+      typeof app.idAttachmentDataUrl === 'string' &&
+      (app.idAttachmentDataUrl.startsWith('data:image/') ||
+        app.idAttachmentDataUrl.startsWith('data:application/pdf;base64,'))
+        ? app.idAttachmentDataUrl.slice(0, 350000)
+        : '',
     street: ensureMinLen(app.street, 2, 100, 'Mtaa'),
     district: ensureMinLen(app.district, 2, 80, 'TANDAHIMBA'),
     occupation: clampStr(app.occupation, 100),
@@ -592,7 +619,8 @@ export function subscribeUserCollections(
     (err) => handleFirestoreError(err, OperationType.LIST, 'messageLogs'),
   );
 
-  const isAdminUser = user.email?.toLowerCase() === 'kennethmhaiki@gmail.com';
+  const adminEmails = ['kennethmhaiki@gmail.com', 'mm-microfinance2026@gmail.com'];
+  const isAdminUser = adminEmails.includes((user.email || '').toLowerCase());
   const appsQuery = isAdminUser
     ? query(collection(db, 'loanApplications'), where('ownerId', 'in', [uid, 'public_portal']))
     : query(collection(db, 'loanApplications'), where('ownerId', '==', uid));
@@ -1136,6 +1164,44 @@ export async function firestoreRecordRepayment(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `repayments/${repayment.id}`);
+  }
+}
+
+export async function firestoreDeleteRepaymentAndRecalculateLoan(
+  repaymentId: string,
+  updatedLoan: Loan | null,
+  linkedBankDebitIds: string[] = [],
+): Promise<void> {
+  const conn = await verifyFirestoreConnection('firestoreDeleteRepaymentAndRecalculateLoan');
+  if (!conn.connected) {
+    throw new Error('Muunganiko wa intaneti kwenda Firestore haupatikani (offline).');
+  }
+  try {
+    const ops: Array<(batch: WriteBatch) => void> = [
+      (batch) => batch.delete(doc(db, 'repayments', repaymentId)),
+    ];
+    for (const txId of linkedBankDebitIds) {
+      ops.push((batch) => batch.delete(doc(db, 'bankDebitTransactions', txId)));
+    }
+    if (updatedLoan) {
+      ops.push((batch) =>
+        batch.update(doc(db, 'loans', updatedLoan.id), {
+          totalPaidPrincipal: Math.max(0, Math.round(updatedLoan.totalPaidPrincipal)),
+          totalPaidInterest: Math.max(0, Math.round(updatedLoan.totalPaidInterest)),
+          totalPaidPenalty: Math.max(0, Math.round(updatedLoan.totalPaidPenalty)),
+          status: updatedLoan.status,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+    }
+    await commitBatchedOps(ops);
+    console.info('[Firestore Delete] Erroneous repayment deleted and loan balance updated', {
+      repaymentId,
+      loanId: updatedLoan?.id || null,
+      databaseId: conn.databaseId,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `repayments/${repaymentId}`);
   }
 }
 

@@ -2,12 +2,19 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import {
+  calculateLoan,
+  ContractOptions,
   formatDateSW,
+  formatOfficeContractAddress,
   formatTZS,
+  getContractNumber,
   getFrequencyLabel,
   getLoanPaidTotal,
   getLoanRemainingBalance,
   getPaymentMethodLabel,
+  getProcessingFeeText,
+  numberToSwahiliWords,
+  OFFICIAL_COMPANY_EMAIL,
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
@@ -51,6 +58,213 @@ function addPageFooters(doc: jsPDF, companyName: string): void {
       { align: 'right' },
     );
   }
+}
+
+function drawSpacedCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  y: number,
+  letterSpacing: number,
+): void {
+  const chars = Array.from(text);
+  if (chars.length === 0) return;
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const totalWidth =
+    widths.reduce((sum, w) => sum + w, 0) + letterSpacing * Math.max(0, chars.length - 1);
+  let cursorX = cx - totalWidth / 2;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  chars.forEach((ch, idx) => {
+    ctx.fillText(ch, cursorX, y);
+    cursorX += widths[idx] + letterSpacing;
+  });
+}
+
+function drawArcText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  radius: number,
+  isTop: boolean,
+  letterSpacing: number,
+): void {
+  const chars = Array.from(text);
+  if (chars.length === 0) return;
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const totalWidth =
+    widths.reduce((sum, w) => sum + w, 0) + letterSpacing * Math.max(0, chars.length - 1);
+  const totalAngle = totalWidth / radius;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+
+  if (isTop) {
+    let angle = -Math.PI / 2 - totalAngle / 2;
+    chars.forEach((ch, idx) => {
+      const w = widths[idx];
+      const midAngle = angle + w / (2 * radius);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(midAngle + Math.PI / 2);
+      ctx.fillText(ch, 0, -radius);
+      ctx.restore();
+      angle += (w + letterSpacing) / radius;
+    });
+  } else {
+    let angle = Math.PI / 2 + totalAngle / 2;
+    chars.forEach((ch, idx) => {
+      const w = widths[idx];
+      const midAngle = angle - w / (2 * radius);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(midAngle - Math.PI / 2);
+      ctx.fillText(ch, 0, radius);
+      ctx.restore();
+      angle -= (w + letterSpacing) / radius;
+    });
+  }
+}
+
+function createOfficeStampPngDataUrl(
+  dateStr: string,
+  dateLabel = 'TAREHE YA MKOPO',
+): string | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const scale = 3;
+    const logicalSize = 180;
+    const canvas = document.createElement('canvas');
+    canvas.width = logicalSize * scale;
+    canvas.height = logicalSize * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    const ink = '#1e3a8a';
+    const fontFamily = '"Plus Jakarta Sans", "Public Sans", Arial, Helvetica, sans-serif';
+    const formattedDate = formatDateSW(dateStr).toUpperCase();
+
+    ctx.scale(scale, scale);
+    ctx.translate(90, 90);
+    ctx.rotate((-6 * Math.PI) / 180);
+    ctx.translate(-90, -90);
+
+    // Outer circle with subtle ink tint
+    ctx.beginPath();
+    ctx.arc(90, 90, 82, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(30, 58, 138, 0.04)';
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Middle ring
+    ctx.beginPath();
+    ctx.arc(90, 90, 76, 0, Math.PI * 2);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Inner ring
+    ctx.beginPath();
+    ctx.arc(90, 90, 48, 0, Math.PI * 2);
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    ctx.fillStyle = ink;
+
+    // Top curved arc text
+    ctx.font = `800 10px ${fontFamily}`;
+    drawArcText(ctx, 'MM MICROFINANCE-TANDAHIMBA', 90, 90, 62, true, 1);
+
+    // Bottom curved arc text
+    ctx.font = `700 8.2px ${fontFamily}`;
+    drawArcText(ctx, '★ MHURI RASMI WA OFISI ★', 90, 90, 66, false, 1);
+
+    // Upper inner label
+    ctx.font = `700 6.5px ${fontFamily}`;
+    drawSpacedCenteredText(ctx, 'OFISI YA MIKOPO', 90, 62, 0.8);
+
+    // Divider 1
+    ctx.beginPath();
+    ctx.moveTo(44, 69);
+    ctx.lineTo(136, 69);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Date label
+    ctx.font = `700 6.5px ${fontFamily}`;
+    drawSpacedCenteredText(ctx, dateLabel.toUpperCase(), 90, 81, 0.6);
+
+    // Date text (auto-fit inside inner circle)
+    let dateFontSize = 12.5;
+    ctx.font = `800 ${dateFontSize}px ${fontFamily}`;
+    while (ctx.measureText(formattedDate).width > 82 && dateFontSize > 8.5) {
+      dateFontSize -= 0.5;
+      ctx.font = `800 ${dateFontSize}px ${fontFamily}`;
+    }
+    drawSpacedCenteredText(ctx, formattedDate, 90, 99, 0.8);
+
+    // Divider 2
+    ctx.beginPath();
+    ctx.moveTo(44, 109);
+    ctx.lineTo(136, 109);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = ink;
+    ctx.stroke();
+
+    // Bottom inner label
+    ctx.font = `700 6.5px ${fontFamily}`;
+    drawSpacedCenteredText(ctx, 'IMETHIBITISHWA', 90, 122, 0.8);
+
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+export function drawOfficeStampPdf(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  sizeMm: number,
+  dateStr: string,
+  dateLabel = 'TAREHE YA MKOPO',
+): void {
+  const pngDataUrl = createOfficeStampPngDataUrl(dateStr, dateLabel);
+  if (pngDataUrl) {
+    doc.addImage(pngDataUrl, 'PNG', cx - sizeMm / 2, cy - sizeMm / 2, sizeMm, sizeMm);
+    return;
+  }
+
+  // Fallback pure-vector stamp if Canvas 2D is unavailable
+  const rOuter = sizeMm * 0.455;
+  const rMid = sizeMm * 0.422;
+  const rInner = sizeMm * 0.266;
+  doc.setDrawColor(30, 58, 138);
+  doc.setLineWidth(0.9);
+  doc.circle(cx, cy, rOuter, 'S');
+  doc.setLineWidth(0.35);
+  doc.circle(cx, cy, rMid, 'S');
+  doc.circle(cx, cy, rInner, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(30, 58, 138);
+  doc.setFontSize(5);
+  doc.text('MM MICROFINANCE-TANDAHIMBA', cx, cy - rInner - 2.2, { align: 'center' });
+  doc.text('* MHURI RASMI WA OFISI *', cx, cy + rInner + 3.6, { align: 'center' });
+  doc.setFontSize(4.6);
+  doc.text('OFISI YA MIKOPO', cx, cy - 5.2, { align: 'center' });
+  doc.line(cx - rInner * 0.82, cy - 3.5, cx + rInner * 0.82, cy - 3.5);
+  doc.text(dateLabel.toUpperCase(), cx, cy - 1.2, { align: 'center' });
+  doc.setFontSize(6.2);
+  doc.text(formatDateSW(dateStr).toUpperCase(), cx, cy + 2.2, { align: 'center' });
+  doc.line(cx - rInner * 0.82, cy + 3.8, cx + rInner * 0.82, cy + 3.8);
+  doc.setFontSize(4.5);
+  doc.text('IMETHIBITISHWA', cx, cy + 7.2, { align: 'center' });
 }
 
 export interface CustomerStatementParams {
@@ -363,19 +577,23 @@ export function downloadCustomerStatementPdf({
     nextY = (doc.lastAutoTable?.finalY ?? nextY + 25) + 10;
   }
 
-  // Official Sign-off Block
-  if (nextY > 255) {
+  // Official Sign-off & Rubber Stamp Block
+  if (nextY > 236) {
     doc.addPage();
     nextY = 20;
   }
   doc.setDrawColor(203, 213, 225);
   doc.line(14, nextY, pageWidth - 14, nextY);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`UTHIBITISHO WA OFISI (${company.companyName} - ${company.district || 'TANDAHIMBA'})`, 14, nextY + 8);
+  doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
-  doc.text(`Imetolewa na: ${company.companyName} - ${company.district}`, 14, nextY + 7);
-  doc.text('Sahihi ya Afisa & Muhuri wa Ofisi: ____________________________', 14, nextY + 14);
-  doc.text(`Tarehe: ${formatDateSW(today)}`, pageWidth - 14, nextY + 14, { align: 'right' });
+  doc.text(`Tarehe ya Taarifa: ${formatDateSW(today)}`, 14, nextY + 14.5);
+  doc.text('Sahihi ya Afisa: __________________________________', 14, nextY + 24);
+
+  drawOfficeStampPdf(doc, pageWidth - 34, nextY + 22, 38, today, 'TAREHE YA TAARIFA');
 
   addPageFooters(doc, company.companyName);
   doc.save(`Customer_Statement_${sanitizeFileSegment(customer.fullName)}_${today}.pdf`);
@@ -653,6 +871,32 @@ export function downloadAllCustomersReportPdf({
     });
   }
 
+  let reportEndY = (doc.lastAutoTable?.finalY ?? nextY + 25) + 8;
+  if (reportEndY > 152) {
+    doc.addPage();
+    reportEndY = 18;
+  }
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, reportEndY, pageWidth - 14, reportEndY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    `UTHIBITISHO WA OFISI (${company.companyName} - ${company.district || 'TANDAHIMBA'})`,
+    14,
+    reportEndY + 7.5,
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Kigezo: ${filterLabel}  |  Tarehe ya Ripoti: ${formatDateSW(today)}`,
+    14,
+    reportEndY + 13.5,
+  );
+  doc.text('Sahihi ya Msimamizi: __________________________________', 14, reportEndY + 22.5);
+
+  drawOfficeStampPdf(doc, pageWidth - 34, reportEndY + 21, 36, today, 'TAREHE YA RIPOTI');
+
   addPageFooters(doc, company.companyName);
   doc.save(`Ripoti_ya_Wateja_na_Mikopo_${today}.pdf`);
 }
@@ -765,27 +1009,46 @@ export function downloadReceiptPdf({
     margin: { left: 12, right: 12 },
   });
 
-  let endY = (doc.lastAutoTable?.finalY ?? 135) + 7;
+  let endY = (doc.lastAutoTable?.finalY ?? 135) + 6;
   if (company.paymentChannelsNote) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(51, 65, 85);
-    doc.text(`Malipo Rasmi: ${company.paymentChannelsNote}`, pageWidth / 2, endY, {
-      align: 'center',
-      maxWidth: pageWidth - 24,
-    });
-    endY += 7;
+    const noteLines = doc.splitTextToSize(
+      `Malipo Rasmi: ${company.paymentChannelsNote}`,
+      pageWidth - 24,
+    ) as string[];
+    doc.text(noteLines, pageWidth / 2, endY, { align: 'center' });
+    endY += noteLines.length * 3.6 + 4;
   }
 
-  doc.setFont('helvetica', 'normal');
+  if (endY > 158) {
+    doc.addPage();
+    endY = 18;
+  }
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(12, endY, pageWidth - 12, endY);
+
+  const metaLeftX = 12;
+  const metaMaxW = pageWidth - 62;
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
-    `Asante kwa kufanya rejesho lako kwa wakati. Risiti hii imetolewa na ${company.companyName} (${OFFICIAL_DOMAIN}).`,
-    pageWidth / 2,
-    endY,
-    { align: 'center', maxWidth: pageWidth - 24 },
-  );
+  doc.setTextColor(15, 23, 42);
+  doc.text('UTHIBITISHO WA OFISI', metaLeftX, endY + 7);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Risiti Na: ${repayment.receiptNumber}`, metaLeftX, endY + 12.5);
+  doc.text(`Tarehe ya Malipo: ${formatDateSW(repayment.paymentDate)}`, metaLeftX, endY + 17.5);
+  const thanksLines = doc.splitTextToSize(
+    `Asante kwa kufanya rejesho kwa wakati. ${company.companyName} (${OFFICIAL_DOMAIN}).`,
+    metaMaxW,
+  ) as string[];
+  doc.text(thanksLines, metaLeftX, endY + 23.5);
+
+  drawOfficeStampPdf(doc, pageWidth - 29, endY + 19, 33, repayment.paymentDate, 'TAREHE YA MALIPO');
 
   doc.save(`Risiti_${sanitizeFileSegment(repayment.receiptNumber)}_${repayment.paymentDate}.pdf`);
 }
@@ -794,208 +1057,410 @@ export interface ContractPdfParams {
   loan: Loan;
   customer: Customer;
   company: CompanySettings;
+  options?: ContractOptions;
 }
 
 export function downloadLoanContractPdf({
   loan,
   customer,
   company,
+  options,
 }: ContractPdfParams): void {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as DocWithAutoTable;
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 16;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 18;
   const maxWidth = pageWidth - margin * 2;
 
-  const unitLabel = loan.frequency === 'weekly' ? 'wiki' : 'miezi';
-  const freqPhrase = loan.frequency === 'weekly' ? 'kila wiki' : 'kila mwezi';
-  const perPeriodInterest = Math.round(loan.totalInterest / Math.max(1, loan.durationCount));
-  const penaltyRate = loan.penaltyPercent ?? company.defaultPenaltyPercent ?? 5;
+  const isTemplate = loan.id === 'loan_2026_MFANO';
+  const companyName = company.companyName || 'MM MICROFINANCE';
+  const officeAddress =
+    options?.officeAddressText?.trim() || formatOfficeContractAddress(company);
+  const companyPhone = company.phone || '0627583847';
+  const companyEmail = company.email || OFFICIAL_COMPANY_EMAIL;
+  const contractNo =
+    options?.contractNo?.trim() || (isTemplate ? 'MM2026/' : getContractNumber(loan.id));
+  const lenderRole = (options?.lenderRoleTitle || 'Afisa Mkopeshaji').trim();
+  const lenderNameAndRole = lenderRole
+    ? `${company.lenderName} (${lenderRole})`
+    : company.lenderName;
+
+  const freqPeriodUnit = loan.frequency === 'weekly' ? 'wiki' : 'mwezi';
+  const freqScheduleLabel =
+    options?.installmentPeriodLabel?.trim() ||
+    (isTemplate
+      ? 'kila siku / kila wiki / kila mwezi'
+      : loan.frequency === 'weekly'
+        ? 'kila wiki'
+        : 'kila mwezi');
+  const durationUnitCaps = isTemplate
+    ? 'WIKI / MWEZI'
+    : `${loan.durationCount} ${loan.frequency === 'weekly' ? 'WIKI' : 'MIEZI'}`;
+  const graceDays = Math.max(0, Math.round(options?.gracePeriodDays ?? 3));
+  const defaultDays = Math.max(1, Math.round(options?.defaultDaysThreshold ?? 60));
+  const penaltyRate =
+    options?.penaltyRatePercent !== undefined
+      ? options.penaltyRatePercent
+      : (loan.penaltyPercent || 8);
+  const penaltyPeriodUnit =
+    options?.penaltyPeriodUnit?.trim() || (isTemplate ? 'siku / wiki / mwezi' : freqPeriodUnit);
   const interestPctDisplay =
     loan.interestType === 'fixed_amount'
       ? `${Math.round((loan.totalInterest / Math.max(1, loan.principal)) * 100)}%`
       : `${loan.interestValue}%`;
-  const collateralText = loan.collateral || customer.collateral || '................................';
+  const interestMethodLabel = isTemplate
+    ? 'Salio LISILOPUNGUA / Riba Maalum'
+    : loan.interestType === 'reducing'
+      ? 'Salio LINALOPUNGUA (Reducing Balance)'
+      : loan.interestType === 'fixed_amount'
+        ? 'Riba Maalum (Fixed Amount)'
+        : 'Salio LISILOPUNGUA / Riba Maalum';
 
-  // Header
-  doc.setFont('times', 'bold');
-  doc.setFontSize(12.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text(
-    `${(company.companyName || 'MM-MICROFINANCE').toUpperCase()} ${(company.district || 'TANDAHIMBA').toUpperCase()}-${(company.region || 'MTAA WA AMANI-MTWARA').toUpperCase()}`,
-    pageWidth / 2,
-    18,
-    {
-      align: 'center',
+  const disbursementMethod =
+    options?.disbursementMethod?.trim() ||
+    (customer.bankName && customer.bankAccountNumber
+      ? `Akaunti ya Benki (${customer.bankName} - ${customer.bankAccountNumber}) / Huduma ya Malipo ya Simu / Njia Rasmi`
+      : `Akaunti ya Benki / Huduma ya Malipo ya Simu / Njia Rasmi (${company.paymentChannelsNote || 'M-Pesa / Tigo Pesa / Benki'})`);
+
+  const loanPurpose =
+    options?.loanPurpose?.trim() ||
+    loan.notes?.trim() ||
+    customer.occupation?.trim() ||
+    'mtaji wa biashara / mahitaji binafsi';
+  const collateralText =
+    loan.collateral ||
+    customer.collateral ||
+    'Vifaa vilivyoorodheshwa kwenye fomu ya dhamana, au hati';
+  const collateralValText =
+    (options?.collateralValueText || '').trim() || '..............................';
+  const witnessIdText =
+    (options?.witnessIdNumber || '').trim() || '........................';
+  const processingFeeText =
+    options?.processingFeeText?.trim() || getProcessingFeeText(loan.principal);
+  const otherFeesText = options?.otherFeesText?.trim() || 'HAKUNA';
+  const workLocationText =
+    options?.borrowerWorkLocation?.trim() ||
+    `${customer.street || '....................'}, ${customer.district || '....................'}`;
+  const startDateDisplay = isTemplate ? '[Tarehe]' : formatDateSW(loan.startDate);
+  const endDateDisplay = isTemplate ? '[Tarehe ya Mwisho]' : formatDateSW(loan.endDate);
+  const principalNumDisplay = isTemplate
+    ? '..............................'
+    : loan.principal.toLocaleString('en-US');
+  const principalWordsDisplay = isTemplate
+    ? '....................................................................................'
+    : numberToSwahiliWords(loan.principal);
+  const totalDueDisplay = isTemplate
+    ? '.....................'
+    : loan.totalDue.toLocaleString('en-US');
+
+  let y = 26;
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > pageHeight - 24) {
+      doc.addPage();
+      y = 26;
+    }
+  };
+
+  // Top Metadata Table (Page 1)
+  autoTable(doc, {
+    startY: y,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 9,
+      cellPadding: 2.6,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.25,
+      textColor: [15, 23, 42],
     },
-  );
-  doc.setFontSize(11);
-  doc.text(
-    (company.contractOrgName || 'MHAIKI_ONLINE_MICRO-CREDIT').toUpperCase(),
-    pageWidth / 2,
-    24,
-    { align: 'center' },
-  );
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(`Simu ya Ofisi: ${company.phone}  |  Namba ya Mkopo: ${loan.id}`, pageWidth / 2, 29.5, {
-    align: 'center',
+    columnStyles: {
+      0: { cellWidth: 52, fontStyle: 'bold', fillColor: [248, 250, 252] },
+      1: { fontStyle: 'bold' },
+    },
+    body: [
+      ['Namba ya Mkataba:', contractNo],
+      ['Tarehe ya Mkataba:', startDateDisplay],
+      ['Mkopesha:', companyName],
+      ['Mkopaji:', customer.fullName],
+    ],
+    margin: { left: margin, right: margin },
   });
 
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(0.6);
-  doc.line(margin, 33, pageWidth - margin, 33);
+  y = (doc.lastAutoTable?.finalY ?? 60) + 6;
 
-  doc.setFont('times', 'bold');
-  doc.setFontSize(12);
-  doc.setTextColor(15, 23, 42);
-  doc.text('MKATABA MDOGO WA KUKOPESHA PESA TASLIMU', pageWidth / 2, 40, { align: 'center' });
-
-  let y = 49;
-  const writeParagraph = (text: string, italic = false) => {
-    doc.setFont('times', italic ? 'italic' : 'normal');
-    doc.setFontSize(10.5);
-    doc.setTextColor(17, 24, 39);
-    const lines = doc.splitTextToSize(text, maxWidth) as string[];
-    if (y + lines.length * 5 > 272) {
-      doc.addPage();
-      y = 20;
-    }
-    doc.text(lines, margin, y);
-    y += lines.length * 4.8 + 3.5;
-  };
-
-  writeParagraph(
-    `Huu ni mkataba baina ya ${company.lenderName} ambaye katika mkataba huu anajulikana kama mkopeshaji na ${customer.fullName} ambaye katika mkataba huu anajulikana kama mkopaji na kwamba pande zote mbili zimekubaliana kukopeshana pesa taslimu ${formatTZS(loan.principal)} kwa makubaliano ya kulipa riba ya ${formatTZS(perPeriodInterest)} ${freqPhrase} (Jumla ya riba ${formatTZS(loan.totalInterest)}) na kwamba mkopo huu utakuwa wa ${unitLabel} ${loan.durationCount} kuanzia tarehe ${formatDateSW(loan.startDate)} hadi tarehe ${formatDateSW(loan.endDate)}.`,
-  );
-
-  writeParagraph(
-    `Mkopo huu una riba ya asilimia ${interestPctDisplay} ya pesa utakayopewa (Jumla ya kurejesha ikiwa ${formatTZS(loan.totalDue)}). Na kwamba pesa iliyokopwa italipwa yote ikiwa na riba ndani ya ${unitLabel} ${loan.durationCount} au pungufu ya hapo kadri atakavyoona mteja inafaa. NA KWAMBA RIBA ILIYOKUBALIWA ITAENDELEA MPAKA PALE KIASI CHOTE KITAKAPOLIPWA.`,
-  );
-
-  writeParagraph(
-    `Mkopo huu ni wa pesa taslimu ambayo utatakiwa kuilipa kwa utaratibu wa ${getFrequencyLabel(loan.frequency)} ndani ya muda uliokubaliwa (au ndani ya siku thelathini / siku saba kulingana na makubaliano ya ratiba).`,
-  );
-
-  const writeBox = (title: string, body: string) => {
+  const writeParagraph = (text: string) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    const fullLines = doc.splitTextToSize(`${title}: ${body}`, maxWidth - 8) as string[];
-    const boxHeight = fullLines.length * 4.3 + 6;
-    if (y + boxHeight > 272) {
-      doc.addPage();
-      y = 20;
-    }
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(30, 41, 59);
-    doc.setLineWidth(0.35);
-    doc.rect(margin, y, maxWidth, boxHeight, 'FD');
-    doc.setTextColor(15, 23, 42);
-    doc.text(fullLines, margin + 4, y + 5);
-    y += boxHeight + 4;
+    doc.setFontSize(9.8);
+    doc.setTextColor(30, 41, 59);
+    const lines = doc.splitTextToSize(text, maxWidth) as string[];
+    ensureSpace(lines.length * 4.6 + 3);
+    doc.text(lines, margin, y);
+    y += lines.length * 4.5 + 2.8;
   };
 
-  writeBox(
-    `KIPENGELE CHA ADHABU YA UCHELEWESHAJI (${penaltyRate}%)`,
-    `Endapo mkopaji atachelewesha rejesho au kupitisha tarehe ya kumaliza mkopo (${formatDateSW(loan.endDate)}), atatozwa adhabu ya asilimia ${penaltyRate}% ya kiasi kilichocheleweshwa au salio lililobaki.`,
+  const writeSectionHeading = (title: string) => {
+    ensureSpace(16);
+    y += 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.2);
+    doc.setTextColor(30, 58, 138);
+    doc.text(title, margin, y);
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.45);
+    doc.line(margin, y + 1.8, pageWidth - margin, y + 1.8);
+    y += 6.5;
+  };
+
+  const writeBullet = (text: string) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.6);
+    doc.setTextColor(30, 41, 59);
+    const bulletIndent = margin + 5.5;
+    const lines = doc.splitTextToSize(text, maxWidth - 5.5) as string[];
+    ensureSpace(lines.length * 4.5 + 2.5);
+    doc.text('•', margin + 1.5, y);
+    doc.text(lines, bulletIndent, y);
+    y += lines.length * 4.4 + 2;
+  };
+
+  writeParagraph(`Mkataba huu umefungwa leo tarehe ${startDateDisplay} baina ya:`);
+  writeBullet(
+    `1. MKOPESHAJI: ${companyName} / MKOPESHAJI (ambaye katika mkataba huu atajulikana kama "Mkopesha"), mwenye anwani ya ofisi ${officeAddress} na namba ya simu ${companyPhone}.`,
+  );
+  writeBullet(
+    `2. MKOPAJI: ${customer.fullName} (ambaye katika mkataba huu atajulikana kama "Mkopaji"), mwenye kitambulisho cha NIDA ${customer.idNumber || '................................'}, anayeishi MTAA WA ${customer.street || '....................'}, WILAYA YA ${customer.district || '....................'}, anayefanya shughuli ya ${customer.occupation || 'Biashara / Kazi'} katika Eneo la ${workLocationText} na namba ya simu ${customer.phone}.`,
   );
 
-  writeBox(
-    'KIPENGELE CHA WAJIBU WA MDHAMINI',
-    `Mimi ${customer.witnessName} (Simu: ${customer.witnessPhone}), kama mdhamini/shahidi wa mkopaji (${customer.fullName}), ninakubali na kuthibitisha kisheria kuwa nitawajibika kikamilifu kulipa deni lote la mkopo huu (ikiwemo mtaji, riba, na adhabu iliyoongezeka) endapo mkopaji atashindwa kulipa deni lake au atapotea kwa muda mrefu bila taarifa yoyote kwa mkopeshaji (${company.companyName}).`,
-  );
-
+  // KIFUNGU CHA 1
+  writeSectionHeading('KIFUNGU CHA 1: KIASI CHA MKOPO NA UTOAJI WA FEDHA');
   writeParagraph(
-    `Na endapo mkopaji atashindwa kurejesha mkopo huu kwa muda mrefu tofauti na walivyokubaliana bila taarifa yoyote, mkopeshaji anaweza kuangalia namna bora zaidi itakayosaidia kupatikana kwa kiasi kilichobakia ikiwa ni pamoja na kuthamini mali ya mteja itakayosaidia kufidia kwa pesa iliyobaki au vinginevyo. NA ENDAPO MTEJA ATASHINDWA AU ATAPITISHA MUDA WA KUMALIZA DENI LAKE, MKOPESHAJI ANAWEZA KUMUONGEZEA RIBA / ADHABU YA ${penaltyRate}% KWENYE MKOPO AU PESA ILIYOBAKI.`,
+    `1.1 Mkopesha anakubali kumpatia Mkopaji mkopo wa kiasi cha TZS ${principalNumDisplay} (${principalWordsDisplay}), kwa mujibu wa masharti yaliyoainishwa katika mkataba huu.`,
   );
-
   writeParagraph(
-    `Na kwamba mteja amekubali kuweka mali yake ${collateralText} kama dhamana ya mkopo wake. NA AMEKUBALI KUWA ENDAPO MKOPO USIPOLIPWA NDANI YA MUDA MREFU BASI MALI YAKE ITAUZWA KUFIDIA MKOPO.`,
+    `1.2 Kiasi hicho kitatolewa kupitia ${disbursementMethod} yenye jina la Mkopaji baada ya Mkopaji kukamilisha taratibu zote za maombi, udhamini, na dhamana.`,
   );
-
   writeParagraph(
-    `Tafadhali ambatanisha kivuli cha kitambulisho cha mpiga kura / NIDA (${customer.idNumber || '.....................'}) / cha kazi kwa ushahidi.`,
-    true,
+    `1.3 Mkopaji anakiri kuwa fedha hizi zitatumika kwa ajili ya ${loanPurpose} pekee, na hatatumia mkopo huu kwa shughuli yoyote iliyo kinyume cha sheria.`,
   );
 
-  if (y > 215) {
-    doc.addPage();
-    y = 20;
+  // KIFUNGU CHA 2
+  writeSectionHeading('KIFUNGU CHA 2: RIBA, TOZO NA JUMLA YA MAREJESHO');
+  writeParagraph(
+    `2.1 Mkopo utatozwa riba ya ${interestPctDisplay} kwa ${freqPeriodUnit} / kipindi kwa mfumo wa ${interestMethodLabel}.`,
+  );
+  writeParagraph('2.2 Ada nyinginezo zilizo wazi kabla ya kusaini mkataba ni:');
+  writeBullet(
+    `Ada ya uchakataji/maombi: TZS 1,000 KWA MKOPO UNAOANZIA TSH 50,000 HADI 200,000/- NA TZS 2,000/- KWA KIWANGO CHA 200,000 HADI 1,000,000/- (Ada husika: ${processingFeeText}).`,
+  );
+  writeBullet(`Tozo nyingine (kama zipo): ${otherFeesText}`);
+  writeParagraph(
+    `2.3 Jumla kuu ya mkopo pamoja na riba itakuwa TZS ${totalDueDisplay} (au kulingana na Jedwali la Marejesho / Repayment Schedule litakalotolewa kwa Mkopaji kama kiambatisho cha mkataba huu).`,
+  );
+  writeParagraph(
+    '2.4 Mkopaji anakiri kupewa na kuelewa Taarifa ya Ufupisho wa Masharti (Key Facts Statement) na Jedwali la Marejesho kabla ya kusaini mkataba huu.',
+  );
+
+  // KIFUNGU CHA 3
+  writeSectionHeading('KIFUNGU CHA 3: RATIBA NA NJIA YA MAREJESHO');
+  writeParagraph(
+    `3.1 Mkopaji atarejesha mkopo huu ndani ya muda wa ${durationUnitCaps} kuanzia tarehe ${startDateDisplay} hadi tarehe ${endDateDisplay}.`,
+  );
+  const installmentAmount = Math.round(
+    (loan.principal + loan.totalInterest) / Math.max(1, loan.durationCount),
+  );
+  const installmentNumDisplay = isTemplate
+    ? '................................'
+    : installmentAmount.toLocaleString('en-US');
+  writeParagraph(
+    `3.2 Kila rejesho litakuwa la kiasi cha TZS ${installmentNumDisplay} kwa ${freqScheduleLabel}.`,
+  );
+  writeParagraph(
+    `3.3 Malipo yote yatafanyika kupitia njia rasmi zilizoidhinishwa na Mkopesha (${company.paymentChannelsNote || 'Akaunti ya Benki / Lipa Namba / Namba ya Malipo ya Kampuni'}). Mkopaji atahakikisha anapata uthibitisho/risiti ya malipo kwa kila rejesho. Malipo yoyote yaliyofanywa nje ya njia rasmi yatahesabiwa kuwa hayajafika kwa Mkopesha mpaka yathibitishwe rasmi.`,
+  );
+
+  // KIFUNGU CHA 4
+  writeSectionHeading('KIFUNGU CHA 4: UCHELEWESHAJI WA MALIPO NA ADHABU');
+  writeParagraph(
+    `4.1 Endapo Mkopaji atashindwa kulipa rejesho kwa wakati ndani ya muda wa neema wa siku ${graceDays} (ikiwa upo), kiasi kilichocheleweshwa kitatozwa adhabu ya ${penaltyRate}% kwa ${penaltyPeriodUnit}.`,
+  );
+  writeParagraph(
+    '4.2 Endapo Mkopaji atakabiliwa na changamoto ya kifedha inayoweza kuathiri ulipaji, atawajibika kutoa taarifa kwa maandishi au kwa njia rasmi ya mawasiliano kwa Mkopesha kabla ya tarehe ya rejesho ili kujadili utaratibu unaokubalika kisheria.',
+  );
+
+  // KIFUNGU CHA 5
+  writeSectionHeading('KIFUNGU CHA 5: DHAMANA NA UDHAMINI');
+  writeParagraph(
+    `5.1 Ili kuhakikisha ulipaji wa mkopo huu, Mkopaji ameweka dhamana ifuatayo: ${collateralText} yenye makadirio ya thamani ya TZS ${collateralValText}.`,
+  );
+  writeParagraph(
+    '5.2 Mkopaji anathibitisha kuwa dhamana hiyo ni mali yake halali, haina mgogoro, haijawekwa rehani mahali pengine, na haitauzwa, kuhamishwa, au kuharibiwa kwa namna yoyote bila ridhaa ya maandishi ya Mkopesha wakati mkopo ungali hai.',
+  );
+  writeParagraph(
+    `5.3 Mdhamini: Mkataba huu pia umeambatana na Tamko la Mdhamini la ${customer.witnessName}, mwenye kitambulisho ${witnessIdText}, anayeishi ${customer.witnessStreet || customer.street || '-'}, ${customer.witnessDistrict || customer.district || '-'}, simu ${customer.witnessPhone}, ambaye anakubali kwa hiari yake kusimamia/kuwajibika kwa mujibu wa masharti ya udhamini yaliyoainishwa kwenye fomu ya udhamini.`,
+  );
+
+  // KIFUNGU CHA 6
+  writeSectionHeading('KIFUNGU CHA 6: UVUNJAJI WA MKATABA NA UTEKELEZAJI WA HAKI');
+  writeParagraph('6.1 Mkataba huu utachukuliwa kuwa umevunjwa endapo:');
+  writeBullet(
+    `Mkopaji atashindwa kulipa marejesho kwa muda wa siku ${defaultDays} mfululizo bila makubaliano rasmi.`,
+  );
+  writeBullet('Mkopaji atatoa taarifa au nyaraka za uongo wakati wa kuomba mkopo.');
+  writeBullet(
+    'Mkopaji atakiuka masharti ya dhamana au atatoroka eneo la uendeshaji bila taarifa.',
+  );
+  writeParagraph(
+    '6.2 Baada ya kutoa notisi stahiki ya madai (Demand Notice), Mkopesha atakuwa na haki ya kuchukua hatua za kisheria zikiwemo:',
+  );
+  writeBullet(
+    'Kuripoti taarifa za ucheleweshaji/malipo kwenye kanzidata ya mikopo (Credit Reference Bureau - CRB) kwa mujibu wa sheria.',
+  );
+  writeBullet(
+    'Kutwaa na kuuza dhamana kwa kufuata taratibu za kisheria ili kufidia salio la mkopo, riba halali, na gharama stahiki za utekelezaji. Ikitokea fedha zilizopatikana baada ya mauzo na gharama zilizidi deni, ziada itarejeshwa kwa Mkopaji; na ikipungua, Mkopaji atabaki na wajibu wa kulipa salio lililosalia.',
+  );
+
+  // KIFUNGU CHA 7
+  writeSectionHeading('KIFUNGU CHA 7: ULINZI WA TAARIFA, HAKI ZA MTEJA NA UTATUZI WA MIGOGORO');
+  writeParagraph(
+    '7.1 Pande zote zitaheshimu kanuni za usiri wa taarifa za binafsi na ulinzi wa walaji wa huduma za fedha. Mkopaji ana haki ya kupata taarifa sahihi ya salio lake na risiti za malipo wakati wowote.',
+  );
+  writeParagraph(
+    `7.2 Mkopaji ana haki ya kuwasilisha malalamiko yoyote kuhusu huduma au mahesabu ya mkopo kupitia Simu ya Huduma kwa Wateja: ${companyPhone}, Barua pepe: ${companyEmail}, au Ofisi ya ${companyName} (${officeAddress}), na Mkopesha atayashughulikia kwa haki na kwa mujibu wa taratibu.`,
+  );
+  writeParagraph(
+    '7.3 Mgogoro wowote utakaotokea kutokana na mkataba huu utatafutiwa suluhu kwanza kwa njia ya majadiliano ya kirafiki; ukishindikana, utapelekwa mbele ya mahakama au chombo chenye mamlaka ya kisheria nchini Tanzania.',
+  );
+
+  // KIFUNGU CHA 8
+  writeSectionHeading('KIFUNGU CHA 8: KUKIRI NA KUSAINI MKATABA');
+  writeParagraph(
+    `Mimi ${customer.fullName}, ninathibitisha kuwa nimesoma / nimesomewa na kuelewa kikamilifu vipengele vyote vya mkataba huu kabla ya kuutia saini, na ninakubali kufungwa na masharti yake.`,
+  );
+
+  ensureSpace(64);
+  autoTable(doc, {
+    startY: y,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8.8,
+      cellPadding: 3.5,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.25,
+      textColor: [15, 23, 42],
+    },
+    columnStyles: {
+      0: { cellWidth: maxWidth / 2 },
+      1: { cellWidth: maxWidth / 2 },
+    },
+    body: [
+      [
+        `MKOPAJI:\nJina: ${customer.fullName}\nSahihi: _________________________\nTarehe: __________________`,
+        `KWA NIABA YA MKOPESHA (${companyName}):\nJina & Cheo: ${lenderNameAndRole}\nSahihi: _________________________\nTarehe: _________________________`,
+      ],
+      [
+        `SHAHIDI WA MKOPAJI:\nJina: ${customer.witnessName}\nSimu: ${customer.witnessPhone}\nSahihi: _________________________`,
+        `SHAHIDI WA MKOPESHA:\nJina: ${company.lenderWitnessName}\nSimu: ${companyPhone}\nSahihi: _________________________`,
+      ],
+    ],
+    margin: { left: margin, right: margin },
+  });
+
+  y = (doc.lastAutoTable?.finalY ?? y + 40) + 8;
+
+  // Optional Key Facts Statement & Repayment Schedule Attachment
+  if (options?.includeScheduleAttachment !== false && !isTemplate) {
+    const calc = calculateLoan(
+      loan.principal,
+      loan.interestType,
+      loan.interestValue,
+      loan.frequency,
+      loan.durationCount,
+      loan.startDate,
+    );
+    if (calc.schedule.length > 0) {
+      ensureSpace(45);
+      writeSectionHeading(
+        'KIAMBATISHO: TAARIFA YA UFUPISHO WA MASHARTI (KEY FACTS) & JEDWALI LA MAREJESHO',
+      );
+      autoTable(doc, {
+        startY: y,
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 8.2,
+          cellPadding: 2.3,
+          lineColor: [203, 213, 225],
+          lineWidth: 0.25,
+          textColor: [15, 23, 42],
+        },
+        headStyles: {
+          fillColor: [248, 250, 252],
+          textColor: [15, 23, 42],
+          fontStyle: 'bold',
+        },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 16 },
+          2: { halign: 'right' },
+          3: { halign: 'right' },
+          4: { halign: 'right', fontStyle: 'bold' },
+        },
+        head: [['Awamu', 'Tarehe ya Rejesho', 'Mtaji (TZS)', 'Riba (TZS)', 'Jumla (TZS)']],
+        body: calc.schedule.map((row) => [
+          `#${row.periodNumber}`,
+          formatDateSW(row.dueDate),
+          row.principalDue.toLocaleString('en-US'),
+          row.interestDue.toLocaleString('en-US'),
+          row.totalDue.toLocaleString('en-US'),
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      y = (doc.lastAutoTable?.finalY ?? y + 30) + 8;
+    }
   }
 
-  // Signatures Grid (2x2)
-  y += 2;
-  doc.setDrawColor(203, 213, 225);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 6;
-
-  const colW = (maxWidth - 10) / 2;
-  const col2X = margin + colW + 10;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.8);
-  doc.setTextColor(15, 23, 42);
-
-  doc.text(`MKOPAJI: ${customer.fullName}`, margin, y);
-  doc.text(`Simu: ${customer.phone}`, margin, y + 4.5);
-  doc.text(`Mtaa/Wilaya: ${customer.street}, ${customer.district}`, margin, y + 9);
-  doc.text('SAHIHI: _________________ TAREHE: _________', margin, y + 15);
-
-  doc.text(`MDHAMINI: ${customer.witnessName}`, col2X, y);
-  doc.text(`Simu: ${customer.witnessPhone}`, col2X, y + 4.5);
-  doc.text(
-    `Mtaa/Wilaya: ${customer.witnessStreet || customer.street}, ${customer.witnessDistrict || customer.district}`,
-    col2X,
-    y + 9,
-  );
-  doc.text('SAHIHI: _________________ TAREHE: _________', col2X, y + 15);
-
-  y += 23;
-  doc.text(`MKOPESHAJI: ${company.lenderName}`, margin, y);
-  doc.text(`Kampuni: ${company.companyName}`, margin, y + 4.5);
-  doc.text('SAHIHI: _________________ TAREHE: _________', margin, y + 10.5);
-
-  doc.text(`SHAHIDI WA MKOPESHAJI: ${company.lenderWitnessName}`, col2X, y);
-  doc.text(`Wilaya: ${company.district}`, col2X, y + 4.5);
-  doc.text('SAHIHI: _________________ TAREHE: _________', col2X, y + 10.5);
-
-  // Official Blue Circular Office Rubber Stamp on bottom-right
-  y += 22;
-  if (y > 250) {
-    doc.addPage();
-    y = 30;
-  }
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(`UTHIBITISHO WA OFISI (${company.companyName})`, margin, y + 6);
-  doc.text(`Tarehe ya Kuchukua Mkopo: ${formatDateSW(loan.startDate)}`, margin, y + 12);
-  doc.text(`Tarehe ya Mwisho wa Mkopo: ${formatDateSW(loan.endDate)}`, margin, y + 18);
-
-  const cx = pageWidth - margin - 20;
-  const cy = y + 13;
-  doc.setDrawColor(30, 58, 138);
-  doc.setLineWidth(0.9);
-  doc.circle(cx, cy, 17, 'S');
-  doc.setLineWidth(0.35);
-  doc.circle(cx, cy, 15.2, 'S');
-  doc.circle(cx, cy, 10.5, 'S');
+  ensureSpace(40);
 
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(30, 58, 138);
-  doc.setFontSize(5.2);
-  doc.text('MM MICROFINANCE', cx, cy - 12.2, { align: 'center' });
-  doc.text('TANDAHIMBA', cx, cy + 13.8, { align: 'center' });
-  doc.setFontSize(4.8);
-  doc.text('OFISI YA MIKOPO', cx, cy - 5.2, { align: 'center' });
-  doc.line(cx - 8.5, cy - 3.5, cx + 8.5, cy - 3.5);
-  doc.setFontSize(6.5);
-  doc.text(formatDateSW(loan.startDate).toUpperCase(), cx, cy + 1.2, { align: 'center' });
-  doc.line(cx - 8.5, cy + 3.5, cx + 8.5, cy + 3.5);
-  doc.setFontSize(4.6);
-  doc.text('IMETHIBITISHWA', cx, cy + 7.2, { align: 'center' });
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`UTHIBITISHO WA OFISI (${companyName})`, margin, y + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Namba ya Mkataba: ${contractNo}`, margin, y + 11.5);
+  doc.text(`Tarehe ya Kuchukua Mkopo: ${formatDateSW(loan.startDate)}`, margin, y + 17);
+  doc.text(`Tarehe ya Mwisho wa Mkopo: ${formatDateSW(loan.endDate)}`, margin, y + 22.5);
 
-  addPageFooters(doc, company.companyName);
+  const cx = pageWidth - margin - 20;
+  const cy = y + 15;
+  drawOfficeStampPdf(doc, cx, cy, 36, loan.startDate, 'TAREHE YA MKOPO');
+
+  // Running Header & Legal Footer on every page matching the uploaded document
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `[${companyName}]  |  Mkataba wa Mkopo (Loan Agreement)`,
+      pageWidth - margin,
+      14,
+      { align: 'right' },
+    );
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(margin, 16.5, pageWidth - margin, 16.5);
+
+    doc.setFontSize(7.8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Nyaraka Rasmi ya Uendeshaji — Sheria ya Huduma Ndogo za Fedha, 2018 (Tanzania)   |   Ukurasa ${p}/${totalPages}`,
+      pageWidth / 2,
+      pageHeight - 10,
+      { align: 'center' },
+    );
+  }
+
   doc.save(`Mkataba_${sanitizeFileSegment(customer.fullName)}_${loan.startDate}.pdf`);
 }

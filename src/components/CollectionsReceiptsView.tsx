@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Receipt as ReceiptIcon } from 'lucide-react';
-import { Customer, Loan, Repayment } from '../types';
+import {
+  AlertTriangle,
+  Eye,
+  Plus,
+  Receipt as ReceiptIcon,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { Customer, Loan, PaymentMethod, Repayment } from '../types';
 import {
   formatDateSW,
   formatTZS,
@@ -17,6 +26,8 @@ interface CollectionsReceiptsViewProps {
   repayments: Repayment[];
   onOpenRepay: (loan: Loan) => void;
   onViewReceipt: (repayment: Repayment) => void;
+  onDeleteRepayment: (repayment: Repayment) => Promise<void>;
+  canManageRepayments?: boolean;
 }
 
 export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = ({
@@ -25,17 +36,51 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
   repayments,
   onOpenRepay,
   onViewReceipt,
+  onDeleteRepayment,
+  canManageRepayments = true,
 }) => {
-  const [periodTab, setPeriodTab] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('month');
+  const [periodTab, setPeriodTab] = useState<'all' | 'day' | 'week' | 'month' | 'year'>('all');
   const [breakdownMode, setBreakdownMode] = useState<'weekly' | 'monthly'>('weekly');
   const [selectedLoanId, setSelectedLoanId] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [customerFilter, setCustomerFilter] = useState<string>('all');
+
+  const [deleteTarget, setDeleteTarget] = useState<Repayment | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const today = todayISO();
   const bounds = useMemo(() => getPeriodBounds(today), [today]);
 
-  const activeLoans = useMemo(
-    () => loans.filter((l) => l.status !== 'completed' && getLoanRemainingBalance(l) > 0),
-    [loans],
-  );
+  const customerMap = useMemo(() => {
+    const map = new Map<string, Customer>();
+    for (const c of customers) map.set(c.id, c);
+    return map;
+  }, [customers]);
+
+  const loanMap = useMemo(() => {
+    const map = new Map<string, Loan>();
+    for (const l of loans) map.set(l.id, l);
+    return map;
+  }, [loans]);
+
+  const activeLoans = useMemo(() => {
+    return loans
+      .filter((l) => l.status !== 'completed' && getLoanRemainingBalance(l) > 0)
+      .sort((a, b) => {
+        const nameA = customerMap.get(a.customerId)?.fullName || '';
+        const nameB = customerMap.get(b.customerId)?.fullName || '';
+        return nameA.localeCompare(nameB);
+      });
+  }, [loans, customerMap]);
+
+  const sortedCustomersWithRepayments = useMemo(() => {
+    const ids = new Set(repayments.map((r) => r.customerId));
+    return customers
+      .filter((c) => ids.has(c.id))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }, [customers, repayments]);
 
   const periodStats = useMemo(() => {
     const calcRange = (start: string, end: string) => {
@@ -137,14 +182,123 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
   }, [repayments, breakdownMode]);
 
   const visibleRepayments = useMemo(() => {
-    return [...periodStats[periodTab].items].sort((a, b) =>
-      b.paymentDate.localeCompare(a.paymentDate),
-    );
-  }, [periodStats, periodTab]);
+    const q = searchTerm.trim().toLowerCase();
+    return periodStats[periodTab].items
+      .filter((rep) => {
+        if (methodFilter !== 'all' && rep.paymentMethod !== methodFilter) {
+          return false;
+        }
+        if (customerFilter !== 'all' && rep.customerId !== customerFilter) {
+          return false;
+        }
+        if (!q) return true;
+        const cust = customerMap.get(rep.customerId);
+        const loan = loanMap.get(rep.loanId);
+        const haystack = [
+          rep.receiptNumber,
+          rep.paymentDate,
+          cust?.fullName || '',
+          cust?.phone || '',
+          loan?.loanTypeName || '',
+          getPaymentMethodLabel(rep.paymentMethod),
+          rep.channelDetail || '',
+          rep.notes || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+      .sort((a, b) => {
+        const dateCmp = b.paymentDate.localeCompare(a.paymentDate);
+        if (dateCmp !== 0) return dateCmp;
+        const numA = Number((a.receiptNumber || '').replace(/[^\d]/g, '')) || 0;
+        const numB = Number((b.receiptNumber || '').replace(/[^\d]/g, '')) || 0;
+        return numB - numA;
+      });
+  }, [periodStats, periodTab, methodFilter, customerFilter, searchTerm, customerMap, loanMap]);
+
+  const filteredTotals = useMemo(() => {
+    const principal = visibleRepayments.reduce((s, r) => s + r.principalPortion, 0);
+    const interest = visibleRepayments.reduce((s, r) => s + r.interestPortion, 0);
+    const penalty = visibleRepayments.reduce((s, r) => s + r.penaltyPortion, 0);
+    return {
+      principal,
+      interest,
+      penalty,
+      profit: interest + penalty,
+      total: visibleRepayments.reduce((s, r) => s + r.amount, 0),
+    };
+  }, [visibleRepayments]);
+
+  const hasActiveFilters =
+    periodTab !== 'all' ||
+    methodFilter !== 'all' ||
+    customerFilter !== 'all' ||
+    searchTerm.trim().length > 0;
+
+  const resetFilters = () => {
+    setPeriodTab('all');
+    setMethodFilter('all');
+    setCustomerFilter('all');
+    setSearchTerm('');
+  };
 
   const handleQuickPay = () => {
     const target = activeLoans.find((l) => l.id === selectedLoanId) || activeLoans[0];
     if (target) onOpenRepay(target);
+  };
+
+  const deletePreview = useMemo(() => {
+    if (!deleteTarget) return null;
+    const parentLoan = loanMap.get(deleteTarget.loanId) || null;
+    const customer = customerMap.get(deleteTarget.customerId);
+    if (!parentLoan) {
+      return {
+        customer,
+        parentLoan: null,
+        newBalance: null as number | null,
+        willReopenLoan: false,
+      };
+    }
+    const remainingForLoan = repayments.filter(
+      (r) => r.id !== deleteTarget.id && r.loanId === parentLoan.id,
+    );
+    const sumPrincipal = Math.round(
+      remainingForLoan.reduce((s, r) => s + (r.principalPortion || 0), 0),
+    );
+    const sumInterest = Math.round(
+      remainingForLoan.reduce((s, r) => s + (r.interestPortion || 0), 0),
+    );
+    const sumPenalty = Math.round(
+      remainingForLoan.reduce((s, r) => s + (r.penaltyPortion || 0), 0),
+    );
+    const nextPaid =
+      Math.max(0, Math.min(parentLoan.totalPaidPrincipal || 0, sumPrincipal)) +
+      Math.max(0, Math.min(parentLoan.totalPaidInterest || 0, sumInterest)) +
+      Math.max(0, Math.min(parentLoan.totalPaidPenalty || 0, sumPenalty));
+    const newBalance = Math.max(0, (parentLoan.totalDue || 0) - nextPaid);
+    return {
+      customer,
+      parentLoan,
+      newBalance,
+      willReopenLoan: parentLoan.status === 'completed' && newBalance > 0,
+    };
+  }, [deleteTarget, loanMap, customerMap, repayments]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteRepayment(deleteTarget);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Imeshindikana kufuta rejesho. Jaribu tena.',
+      );
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -152,37 +306,46 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">
-            Marejesho, Mtaji, Faida &amp; Risiti za Malipo
+            Marejesho Yote, Mtaji, Faida &amp; Risiti za Malipo
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Tenganisha Mtaji na Faida iliyopatikana (Riba + Adhabu) kwenye makusanyo ya Wiki, Mwezi Wote na Mwaka
+            Pitia marejesho yote ya wateja, ongeza rejesho jipya, toa risiti au futa rejesho lililoingizwa kimakosa
           </p>
         </div>
 
-        {activeLoans.length > 0 && (
+        {canManageRepayments && (
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedLoanId || activeLoans[0]?.id || ''}
-              onChange={(e) => setSelectedLoanId(e.target.value)}
-              className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg max-w-[240px]"
-            >
-              {activeLoans.map((l) => {
-                const c = customers.find((cust) => cust.id === l.customerId);
-                return (
-                  <option key={l.id} value={l.id}>
-                    {c?.fullName} — Salio {formatTZS(getLoanRemainingBalance(l))}
-                  </option>
-                );
-              })}
-            </select>
-            <button
-              type="button"
-              onClick={handleQuickPay}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Pokea Rejesho &amp; Toa Risiti</span>
-            </button>
+            {activeLoans.length > 0 ? (
+              <>
+                <select
+                  value={selectedLoanId || activeLoans[0]?.id || ''}
+                  onChange={(e) => setSelectedLoanId(e.target.value)}
+                  className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg max-w-[260px]"
+                  aria-label="Chagua mkopo wa kuongeza rejesho"
+                >
+                  {activeLoans.map((l) => {
+                    const c = customerMap.get(l.customerId);
+                    return (
+                      <option key={l.id} value={l.id}>
+                        {c?.fullName || 'Mteja'} ({l.loanTypeName}) — Salio {formatTZS(getLoanRemainingBalance(l))}
+                      </option>
+                    );
+                  })}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleQuickPay}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap shadow-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Ongeza Rejesho (Pokea &amp; Toa Risiti)</span>
+                </button>
+              </>
+            ) : (
+              <div className="px-3 py-2 text-xs text-slate-600 bg-slate-100 border border-slate-200 rounded-lg">
+                Hakuna mkopo wenye salio la kudaiwa kwa sasa.
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -256,7 +419,7 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
             <h3 className="text-sm font-semibold text-slate-900">
               Makusanyo Yote (Muda Wote)
             </h3>
-            <span className="text-xs text-slate-500">Jumla Kuu</span>
+            <span className="text-xs text-slate-500">Risiti {repayments.length}</span>
           </div>
           <div className="mt-4 grid grid-cols-3 gap-3 text-sm">
             <div>
@@ -385,109 +548,226 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
         )}
       </section>
 
-      {/* Period Filter Tabs: Siku / Wiki / Mwezi / Mwaka / Yote */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-xl p-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-          {[
-            { id: 'day' as const, label: 'Siku (Leo)' },
-            { id: 'week' as const, label: 'Wiki Hii' },
-            { id: 'month' as const, label: 'Mwezi Huu' },
-            { id: 'year' as const, label: 'Mwaka Huu' },
-            { id: 'all' as const, label: 'Yote' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setPeriodTab(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                periodTab === tab.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* Review All Repayments: Period Tabs + Search + Customer & Method Filters */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {[
+              { id: 'all' as const, label: `Marejesho Yote (${repayments.length})` },
+              { id: 'day' as const, label: `Siku (${periodStats.day.items.length})` },
+              { id: 'week' as const, label: `Wiki (${periodStats.week.items.length})` },
+              { id: 'month' as const, label: `Mwezi (${periodStats.month.items.length})` },
+              { id: 'year' as const, label: `Mwaka (${periodStats.year.items.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPeriodTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                  periodTab === tab.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-xs text-slate-700 flex flex-wrap gap-3">
+            <span>
+              Risiti: <strong className="font-mono-num">{visibleRepayments.length}</strong>
+            </span>
+            <span>
+              Mtaji: <strong className="font-mono-num">{formatTZS(filteredTotals.principal)}</strong>
+            </span>
+            <span>
+              Faida: <strong className="font-mono-num text-emerald-700">{formatTZS(filteredTotals.profit)}</strong>
+            </span>
+            <span>
+              Jumla: <strong className="font-mono-num">{formatTZS(filteredTotals.total)}</strong>
+            </span>
+          </div>
         </div>
 
-        <div className="text-xs text-slate-700 flex flex-wrap gap-4">
-          <span>
-            Mtaji: <strong className="font-mono-num">{formatTZS(periodStats[periodTab].principal)}</strong>
-          </span>
-          <span>
-            Faida: <strong className="font-mono-num text-emerald-700">{formatTZS(periodStats[periodTab].profit)}</strong>
-          </span>
-          <span>
-            Jumla: <strong className="font-mono-num">{formatTZS(periodStats[periodTab].total)}</strong>
-          </span>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+          <div className="md:col-span-5 relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Tafuta risiti #, mteja, simu, mkopo, njia au maelezo..."
+              className="w-full pl-8 pr-8 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-slate-500"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                aria-label="Futa utafutaji"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="md:col-span-4">
+            <select
+              value={customerFilter}
+              onChange={(e) => setCustomerFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white"
+              aria-label="Chuja kwa mteja"
+            >
+              <option value="all">Wateja Wote ({sortedCustomersWithRepayments.length})</option>
+              {sortedCustomersWithRepayments.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.fullName} ({c.phone})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
+            <select
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white"
+              aria-label="Chuja kwa njia ya malipo"
+            >
+              <option value="all">Njia Zote</option>
+              <option value="cash">Taslimu (Cash)</option>
+              <option value="mobile_money">Simu (M-Pesa / Tigo)</option>
+              <option value="bank">Benki</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-1 flex items-center justify-end">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                title="Safisha vichujio vyote"
+                className="w-full md:w-auto inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="md:hidden">Safisha Vichujio</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Receipts Ledger */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {visibleRepayments.length === 0 ? (
-          <div className="p-10 text-center">
+          <div className="p-10 text-center space-y-2">
             <ReceiptIcon className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="mt-2 text-sm font-medium text-slate-700">
-              Hakuna risiti za marejesho zilizorekodiwa katika kipindi hiki.
+            <p className="text-sm font-medium text-slate-700">
+              {repayments.length === 0
+                ? 'Bado hakuna marejesho yaliyorekodiwa.'
+                : 'Hakuna marejesho yanayolingana na utafutaji au kichujio chako.'}
             </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Onyesha Marejesho Yote</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
                 <tr>
-                  <th className="text-left px-5 py-3">Risiti #</th>
-                  <th className="text-left px-5 py-3">Tarehe</th>
-                  <th className="text-left px-5 py-3">Mteja</th>
-                  <th className="text-left px-5 py-3">Njia ya Malipo</th>
-                  <th className="text-right px-5 py-3">Mtaji</th>
-                  <th className="text-right px-5 py-3">Riba</th>
-                  <th className="text-right px-5 py-3">Aliyolipa</th>
-                  <th className="text-right px-5 py-3">Anachodaiwa</th>
-                  <th className="text-right px-5 py-3">Risiti</th>
+                  <th className="text-left px-4 py-3">Risiti #</th>
+                  <th className="text-left px-4 py-3">Tarehe</th>
+                  <th className="text-left px-4 py-3">Mteja &amp; Mkopo</th>
+                  <th className="text-left px-4 py-3">Njia &amp; Maelezo</th>
+                  <th className="text-right px-4 py-3">Mtaji</th>
+                  <th className="text-right px-4 py-3">Riba / Adhabu</th>
+                  <th className="text-right px-4 py-3">Aliyolipa</th>
+                  <th className="text-right px-4 py-3">Salio Baada</th>
+                  <th className="text-right px-4 py-3">Vitendo</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleRepayments.map((rep) => {
-                  const cust = customers.find((c) => c.id === rep.customerId);
+                  const cust = customerMap.get(rep.customerId);
+                  const loan = loanMap.get(rep.loanId);
                   return (
                     <tr key={rep.id} className="hover:bg-slate-50">
-                      <td className="px-5 py-3 font-mono-num text-xs font-semibold text-slate-900">
+                      <td className="px-4 py-3 font-mono-num text-xs font-semibold text-slate-900 whitespace-nowrap">
                         {rep.receiptNumber}
                       </td>
-                      <td className="px-5 py-3 text-xs text-slate-700 whitespace-nowrap">
+                      <td className="px-4 py-3 text-xs text-slate-700 whitespace-nowrap">
                         {formatDateSW(rep.paymentDate)}
                       </td>
-                      <td className="px-5 py-3 font-medium text-slate-900">
-                        {cust?.fullName || 'Mteja'}
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">
+                          {cust?.fullName || 'Mteja'}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {[loan?.loanTypeName, cust?.phone].filter(Boolean).join(' · ')}
+                        </div>
                       </td>
-                      <td className="px-5 py-3 text-xs text-slate-700">
-                        <div>{getPaymentMethodLabel(rep.paymentMethod)}</div>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        <div className="font-medium">{getPaymentMethodLabel(rep.paymentMethod)}</div>
                         {rep.channelDetail && (
                           <div className="text-slate-500">{rep.channelDetail}</div>
                         )}
+                        {rep.notes && (
+                          <div className="text-slate-500 italic mt-0.5 max-w-[220px] truncate" title={rep.notes}>
+                            {rep.notes}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-5 py-3 text-right font-mono-num text-slate-700">
+                      <td className="px-4 py-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
                         {formatTZS(rep.principalPortion)}
                       </td>
-                      <td className="px-5 py-3 text-right font-mono-num text-emerald-700">
-                        {formatTZS(rep.interestPortion)}
+                      <td className="px-4 py-3 text-right font-mono-num whitespace-nowrap">
+                        <div className="text-emerald-700">{formatTZS(rep.interestPortion)}</div>
+                        {rep.penaltyPortion > 0 && (
+                          <div className="text-[11px] text-amber-700">
+                            +{formatTZS(rep.penaltyPortion)} adhabu
+                          </div>
+                        )}
                       </td>
-                      <td className="px-5 py-3 text-right font-mono-num font-bold text-slate-900">
+                      <td className="px-4 py-3 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
                         {formatTZS(rep.amount)}
                       </td>
-                      <td className="px-5 py-3 text-right font-mono-num font-semibold text-red-700">
+                      <td className="px-4 py-3 text-right font-mono-num font-semibold text-red-700 whitespace-nowrap">
                         {formatTZS(rep.balanceAfter)}
                       </td>
-                      <td className="px-5 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onViewReceipt(rep)}
-                          className="px-3 py-1 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
-                        >
-                          Fungua Risiti
-                        </button>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onViewReceipt(rep)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Risiti</span>
+                          </button>
+                          {canManageRepayments && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget(rep);
+                              }}
+                              title="Futa rejesho lililoingizwa kimakosa"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Futa</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -497,6 +777,114 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
           </div>
         )}
       </section>
+
+      {/* Inline Delete Confirmation Modal */}
+      {deleteTarget && deletePreview && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-red-50/70">
+              <div className="flex items-center gap-2 text-red-800">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-bold">Futa Rejesho Lililoingizwa Kimakosa</h3>
+              </div>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-800 rounded-lg disabled:opacity-50"
+                aria-label="Funga"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-slate-700 leading-relaxed">
+                Una uhakika unataka kufuta risiti{' '}
+                <strong className="font-mono-num text-slate-900">
+                  #{deleteTarget.receiptNumber}
+                </strong>
+                ? Hatua hii itaondoa rejesho hili kwenye mfumo na kusasisha salio la mkopo wa mteja moja kwa moja.
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Mteja:</span>
+                  <span className="font-semibold text-slate-900">
+                    {deletePreview.customer?.fullName || 'Mteja'}
+                  </span>
+                </div>
+                {deletePreview.parentLoan && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Mkopo:</span>
+                    <span className="font-medium text-slate-800">
+                      {deletePreview.parentLoan.loanTypeName}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Tarehe ya Rejesho:</span>
+                  <span className="font-medium text-slate-800">
+                    {formatDateSW(deleteTarget.paymentDate)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Njia ya Malipo:</span>
+                  <span className="font-medium text-slate-800">
+                    {getPaymentMethodLabel(deleteTarget.paymentMethod)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
+                  <span className="text-slate-600 font-medium">Kiasi Kinachofutwa:</span>
+                  <span className="font-mono-num font-bold text-red-700">
+                    {formatTZS(deleteTarget.amount)}
+                  </span>
+                </div>
+                {deletePreview.newBalance !== null && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-600 font-medium">Salio Jipya Baada ya Kufuta:</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {formatTZS(deletePreview.newBalance)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {deletePreview.willReopenLoan && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                  Mkopo huu ulikuwa umewekwa kama <strong>Umemalizika</strong>; baada ya kufuta rejesho hili utarudishwa kuwa <strong>Unaoendelea / Unadaiwa</strong>.
+                </div>
+              )}
+
+              {deleteError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 font-medium">
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50"
+                >
+                  Ghairi
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{deleting ? 'Inafuta Rejesho...' : 'Ndio, Futa Rejesho'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

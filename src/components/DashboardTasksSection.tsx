@@ -323,7 +323,7 @@ export const DashboardTasksSection: React.FC<DashboardTasksSectionProps> = ({
   return (
     <section
       aria-label="Kazi na Vikumbusho vya Kila Siku"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden"
     >
       {/* Header */}
       <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
@@ -604,7 +604,7 @@ export const DashboardTasksSection: React.FC<DashboardTasksSectionProps> = ({
       )}
 
       {/* Filter & Search Bar */}
-      <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white">
+      <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white/75">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {[

@@ -4,6 +4,8 @@ const AUTO_SMS_SENT_KEY = 'mm_auto_sms_sent_v1';
 export interface AutoReminderPrefs {
   autoPushEnabled: boolean;
   autoSmsEnabled: boolean;
+  autoReceiptSmsEnabled: boolean;
+  autoLoanApprovalSmsEnabled: boolean;
 }
 
 export type PushPermissionState = NotificationPermission | 'unsupported';
@@ -16,12 +18,23 @@ export function loadAutoReminderPrefs(): AutoReminderPrefs {
       return {
         autoPushEnabled: parsed.autoPushEnabled !== undefined ? Boolean(parsed.autoPushEnabled) : true,
         autoSmsEnabled: parsed.autoSmsEnabled !== undefined ? Boolean(parsed.autoSmsEnabled) : true,
+        autoReceiptSmsEnabled:
+          parsed.autoReceiptSmsEnabled !== undefined ? Boolean(parsed.autoReceiptSmsEnabled) : false,
+        autoLoanApprovalSmsEnabled:
+          parsed.autoLoanApprovalSmsEnabled !== undefined
+            ? Boolean(parsed.autoLoanApprovalSmsEnabled)
+            : false,
       };
     }
   } catch {
     // Ignore storage errors
   }
-  return { autoPushEnabled: true, autoSmsEnabled: true };
+  return {
+    autoPushEnabled: true,
+    autoSmsEnabled: true,
+    autoReceiptSmsEnabled: false,
+    autoLoanApprovalSmsEnabled: false,
+  };
 }
 
 export function saveAutoReminderPrefs(partial: Partial<AutoReminderPrefs>): AutoReminderPrefs {

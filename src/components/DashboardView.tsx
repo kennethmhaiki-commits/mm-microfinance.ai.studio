@@ -39,6 +39,7 @@ import { buildMailtoHref, PushPermissionState } from '../services/notifications'
 import { DashboardTaskInput, DashboardTasksSection } from './DashboardTasksSection';
 import { MonthlyFirestoreSummarySection } from './MonthlyFirestoreSummarySection';
 import { RevenueBarChart } from './RevenueBarChart';
+import { WeeklyCollectionsChart } from './WeeklyCollectionsChart';
 
 interface DashboardViewProps {
   customers: Customer[];
@@ -211,7 +212,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('loans')}
-            className="group text-left bg-white border border-slate-200 hover:border-blue-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-blue-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -237,7 +238,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('customers')}
-            className="group text-left bg-white border border-slate-200 hover:border-teal-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-teal-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500/30"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -263,7 +264,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('revenue_report')}
-            className="group text-left bg-white border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -289,7 +290,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Hero Portfolio Overview */}
-      <section className="bg-gradient-to-r from-slate-900 via-emerald-950 to-teal-900 text-white rounded-2xl p-6 shadow-sm">
+      <section className="bg-gradient-to-r from-slate-900/90 via-emerald-950/90 to-teal-900/90 text-white rounded-2xl p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="text-xs font-semibold tracking-wide uppercase text-emerald-300">
@@ -336,7 +337,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white to-sky-50/80 border border-sky-200/80 hover:border-sky-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-gradient-to-br from-white/70 to-sky-50/65 backdrop-blur-[1.5px] border border-sky-200/80 hover:border-sky-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="text-xs font-semibold text-sky-900">Jumla ya Mtaji Uliotolewa</div>
@@ -355,7 +356,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('collections')}
-          className="text-left bg-gradient-to-br from-white to-emerald-50/80 border border-emerald-200/80 hover:border-emerald-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-gradient-to-br from-white/70 to-emerald-50/65 backdrop-blur-[1.5px] border border-emerald-200/80 hover:border-emerald-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="text-xs font-semibold text-emerald-900">Marejesho Yaliyokusanywa</div>
@@ -374,7 +375,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white to-amber-50/75 border border-amber-200/80 hover:border-amber-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-gradient-to-br from-white/70 to-amber-50/65 backdrop-blur-[1.5px] border border-amber-200/80 hover:border-amber-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="text-xs font-semibold text-amber-900">Salio Linalodaiwa Nje</div>
@@ -393,7 +394,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white to-rose-50/80 border border-rose-200/80 hover:border-rose-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-gradient-to-br from-white/70 to-rose-50/65 backdrop-blur-[1.5px] border border-rose-200/80 hover:border-rose-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="text-xs font-semibold text-rose-900">Mikopo Iliyochelewa</div>
@@ -435,8 +436,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Mtaji na Faida Iliyopatikana: Wiki, Mwezi Wote, na Jumla */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white border border-sky-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 bg-sky-50 border-b border-sky-100 flex items-center justify-between">
+        <div className="bg-white/70 backdrop-blur-[1.5px] border border-sky-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 bg-sky-50/85 border-b border-sky-100 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-sky-950">
               Makusanyo ya Wiki Hii
             </h3>
@@ -464,8 +465,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-emerald-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between">
+        <div className="bg-white/70 backdrop-blur-[1.5px] border border-emerald-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 bg-emerald-50/85 border-b border-emerald-100 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-emerald-950">
               Makusanyo ya Mwezi Wote
             </h3>
@@ -523,6 +524,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      {/* Mwenendo wa Marejesho: Wiki Hii vs Wiki Iliyopita (Recharts) */}
+      <WeeklyCollectionsChart
+        repayments={repayments}
+        onOpenCollections={() => onNavigate('collections')}
+      />
+
       {/* Ripoti ya Kina ya Mapato (Kila Mwezi & Mwaka) kwa Chati ya Pau */}
       <RevenueBarChart
         repayments={repayments}
@@ -530,7 +537,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       />
 
       {/* Period Collections Breakdown: Siku / Wiki / Mwezi / Mwaka */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -604,7 +611,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Arifa za Kiotomatiki (Masaa 24 / Siku 1 Kabla ya Rejesho - Kesho) */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -822,7 +829,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Due This Week + Quick Shortcuts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <section className="xl:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="xl:col-span-2 bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
@@ -927,7 +934,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
 
         {/* Quick Operational Actions */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+        <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl p-6 space-y-3">
           <h2 className="text-base font-semibold text-slate-900">
             Njia za Haraka za Kazi
           </h2>

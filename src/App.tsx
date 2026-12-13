@@ -10,6 +10,10 @@ import { ContractView } from './components/ContractView';
 import { CustomersLoansView } from './components/CustomersLoansView';
 import { DashboardTaskInput } from './components/DashboardTasksSection';
 import { DashboardView } from './components/DashboardView';
+import { FallingBanknotesBg } from './components/FallingBanknotesBg';
+import { GmailView } from './components/GmailView';
+import { GoogleContactsView } from './components/GoogleContactsView';
+import { GoogleDrivePickerView } from './components/GoogleDrivePickerView';
 import { GoogleFormsView } from './components/GoogleFormsView';
 import { GoogleSlidesView } from './components/GoogleSlidesView';
 import { LoginGate } from './components/LoginGate';
@@ -38,6 +42,7 @@ import {
   firestoreDeleteApplication,
   firestoreDeleteCustomerCascade,
   firestoreDeleteLoanType,
+  firestoreDeleteRepaymentAndRecalculateLoan,
   firestoreDeleteStaffAccount,
   firestoreDeleteTask,
   firestoreLogMessage,
@@ -53,6 +58,7 @@ import {
   formatFirestoreErrorForUser,
   loadLocalStore,
   makeId,
+  normalizeCompanyEmail,
   pushLocalSnapshotToFirestore,
   saveLocalStore,
   subscribeUserCollections,
@@ -68,6 +74,12 @@ import {
   sendBrowserPushNotification,
 } from './services/notifications';
 import { sendBulkSmsViaApi, sendSmsViaApi } from './services/smsApi';
+import {
+  deleteRepaymentFromCloudSql,
+  ensureCloudSqlUserRegistered,
+  fetchSnapshotFromCloudSql,
+  syncSnapshotToCloudSql,
+} from './services/sqlSyncApi';
 import {
   AuthSession,
   BankDebitCode,
@@ -91,14 +103,17 @@ import {
   TomorrowReminderItem,
   ViewTab,
 } from './types';
+import { isSafeAttachmentDataUrl } from './utils/idAttachment';
 import {
   buildAutoSmsLogPrefix,
   buildTomorrowReminderMessage,
   calculateLoan,
   formatDateSW,
   formatTZS,
+  getLoanPaidTotal,
   getLoanRemainingBalance,
   getTomorrowDueReminders,
+  normalizeTzPhone,
   splitRepaymentPortions,
   todayISO,
 } from './utils/finance';
@@ -119,9 +134,12 @@ const TAB_TITLES: Record<ViewTab, string> = {
   bank_debit: 'Makato ya Benki & Check Number (API)',
   slides: 'Ripoti za Google Slides',
   google_forms: 'Google Forms (Fomu za Maombi)',
+  drive_picker: 'Google Picker & Faili za Drive',
+  gmail: 'Gmail (Barua Pepe & Wateja)',
+  contacts: 'Google Contacts (Mawasiliano & Wateja)',
   messaging: 'Ujumbe wa WhatsApp & SMS',
   calculator: 'Kikokotoo cha Mkopo',
-  contract: 'Mkataba Rasmi wa Mkopo',
+  contract: 'Mkataba wa Mkopo (Loan Agreement)',
   loan_types: 'Aina za Mikopo',
   staff: 'Wafanyakazi & Udhibiti wa Ngazi',
   company: 'Taarifa za Kampuni',
@@ -199,6 +217,12 @@ export default function App() {
   const [autoSmsEnabled, setAutoSmsEnabled] = useState<boolean>(
     () => loadAutoReminderPrefs().autoSmsEnabled,
   );
+  const [autoReceiptSmsEnabled, setAutoReceiptSmsEnabled] = useState<boolean>(
+    () => loadAutoReminderPrefs().autoReceiptSmsEnabled,
+  );
+  const [autoLoanApprovalSmsEnabled, setAutoLoanApprovalSmsEnabled] = useState<boolean>(
+    () => loadAutoReminderPrefs().autoLoanApprovalSmsEnabled,
+  );
   const [pushPermission, setPushPermission] = useState<PushPermissionState>(() =>
     getPushPermissionStatus(),
   );
@@ -212,6 +236,8 @@ export default function App() {
   const dispatchedPushKeysRef = useRef<Set<string>>(new Set());
   const dispatchedSmsKeysRef = useRef<Set<string>>(new Set());
   const isRunningAutoSmsRef = useRef<boolean>(false);
+  const sqlHydratedUidRef = useRef<string | null>(null);
+  const lastSqlSyncSignatureRef = useRef<string>('');
 
   const isCloudReady = Boolean(cloudUser && cloudUser.emailVerified);
   const isReminderDataHydrated =
@@ -262,6 +288,9 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (user) => {
       setCloudUser(user);
       setAuthReady(true);
+      if (user && user.emailVerified) {
+        void ensureCloudSqlUserRegistered();
+      }
     });
     return () => unsub();
   }, []);
@@ -300,16 +329,20 @@ export default function App() {
           const item = items[0];
           const needsLocationUpgrade =
             !item.region || item.region === 'Mtwara' || item.region === 'Mkoa wa Mtwara';
-          const upgraded: CompanySettings = needsLocationUpgrade
-            ? {
-                ...item,
-                district: item.district || 'TANDAHIMBA',
-                region: 'MTAA WA AMANI-MTWARA',
-              }
-            : item;
+          const normalizedEmail = normalizeCompanyEmail(item.email);
+          const needsEmailUpgrade = normalizedEmail !== (item.email || '').trim();
+          const upgraded: CompanySettings =
+            needsLocationUpgrade || needsEmailUpgrade
+              ? {
+                  ...item,
+                  district: item.district || 'TANDAHIMBA',
+                  region: needsLocationUpgrade ? 'MTAA WA AMANI-MTWARA' : item.region,
+                  email: normalizedEmail,
+                }
+              : item;
           setCompany(upgraded);
           setCompanyInCloud(true);
-          if (needsLocationUpgrade) {
+          if (needsLocationUpgrade || needsEmailUpgrade) {
             void firestoreSaveCompany(cloudUser.uid, upgraded, true).catch(() => {});
           }
         } else {
@@ -348,6 +381,145 @@ export default function App() {
 
     return () => unsub();
   }, [authReady, cloudUser, isMigratingCloud]);
+
+  // Auto-hydrate from Cloud SQL (PostgreSQL) if Firestore is empty after connecting, and auto-sync changes to Cloud SQL
+  useEffect(() => {
+    if (!isCloudReady || !cloudUser) {
+      sqlHydratedUidRef.current = null;
+      lastSqlSyncSignatureRef.current = '';
+      return;
+    }
+    if (!isReminderDataHydrated || isMigratingCloud) return;
+    if (sqlHydratedUidRef.current === cloudUser.uid) return;
+
+    sqlHydratedUidRef.current = cloudUser.uid;
+    let cancelled = false;
+
+    const hydrateMissingFromSql = async () => {
+      const sqlSnap = await fetchSnapshotFromCloudSql(cloudUser.uid);
+      if (cancelled || !sqlSnap) return;
+
+      const current = latestSnapshotRef.current;
+      const shouldRestoreCore =
+        current.customers.length === 0 &&
+        current.loans.length === 0 &&
+        current.repayments.length === 0 &&
+        (sqlSnap.customers.length > 0 || sqlSnap.loans.length > 0);
+      const shouldRestoreStaff =
+        current.staffAccounts.length === 0 && sqlSnap.staffAccounts.length > 0;
+      const shouldRestoreTasks = current.tasks.length === 0 && sqlSnap.tasks.length > 0;
+      const shouldRestoreCompany = !companyInCloud && Boolean(sqlSnap.company);
+
+      if (
+        !shouldRestoreCore &&
+        !shouldRestoreStaff &&
+        !shouldRestoreTasks &&
+        !shouldRestoreCompany
+      ) {
+        return;
+      }
+
+      const nextCompany = shouldRestoreCompany && sqlSnap.company ? sqlSnap.company : current.company;
+      const nextLoanTypes =
+        shouldRestoreCore && sqlSnap.loanTypes.length > 0 ? sqlSnap.loanTypes : current.loanTypes;
+      const nextCustomers = shouldRestoreCore ? sqlSnap.customers : current.customers;
+      const nextLoans = shouldRestoreCore ? sqlSnap.loans : current.loans;
+      const nextRepayments = shouldRestoreCore ? sqlSnap.repayments : current.repayments;
+      const nextMessages = shouldRestoreCore ? sqlSnap.messageLogs : current.messageLogs;
+      const nextApps =
+        current.loanApplications.length === 0 && sqlSnap.loanApplications.length > 0
+          ? sqlSnap.loanApplications
+          : current.loanApplications;
+      const nextDebits =
+        shouldRestoreCore && sqlSnap.bankDebitTransactions.length > 0
+          ? sqlSnap.bankDebitTransactions
+          : current.bankDebitTransactions;
+      const nextStaff = shouldRestoreStaff ? sqlSnap.staffAccounts : current.staffAccounts;
+      const nextTasks = shouldRestoreTasks ? sqlSnap.tasks : current.tasks;
+
+      setCompany(nextCompany);
+      if (shouldRestoreCompany) setCompanyInCloud(true);
+      setLoanTypes(nextLoanTypes);
+      setCustomers(nextCustomers);
+      setLoans(nextLoans);
+      setRepayments(nextRepayments);
+      setMessageLogs(nextMessages);
+      setLoanApplications(nextApps);
+      setBankDebitTransactions(nextDebits);
+      setStaffAccounts(nextStaff);
+      setTasks(nextTasks);
+
+      try {
+        await pushLocalSnapshotToFirestore(cloudUser, {
+          company: nextCompany,
+          loanTypes: nextLoanTypes,
+          customers: nextCustomers,
+          loans: nextLoans,
+          repayments: nextRepayments,
+          messageLogs: nextMessages,
+          loanApplications: nextApps,
+          bankDebitTransactions: nextDebits,
+          staffAccounts: nextStaff,
+          tasks: nextTasks,
+        });
+        if (!cancelled && shouldRestoreCore) {
+          setSyncNotice(
+            `Taarifa zote kutoka hifadhidata kuu zimeunganishwa na Firestore (${nextCustomers.length} wateja, ${nextLoans.length} mikopo).`,
+          );
+        }
+      } catch {
+        // Non-fatal; state is hydrated in UI
+      }
+    };
+
+    void hydrateMissingFromSql();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloudReady, cloudUser, isReminderDataHydrated, isMigratingCloud, companyInCloud]);
+
+  // Background debounced sync from Firestore state to Cloud SQL whenever connected
+  useEffect(() => {
+    if (!isCloudReady || !cloudUser || !isReminderDataHydrated || isMigratingCloud) return;
+    if (sqlHydratedUidRef.current !== cloudUser.uid) return;
+
+    const payload = {
+      company,
+      loanTypes,
+      customers,
+      loans,
+      repayments,
+      tasks,
+      messageLogs,
+      applications: loanApplications,
+      bankDebitTransactions,
+      staffAccounts,
+    };
+    const signature = JSON.stringify(payload);
+    if (signature === lastSqlSyncSignatureRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastSqlSyncSignatureRef.current = signature;
+      void syncSnapshotToCloudSql(payload);
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isCloudReady,
+    cloudUser,
+    isReminderDataHydrated,
+    isMigratingCloud,
+    company,
+    loanTypes,
+    customers,
+    loans,
+    repayments,
+    tasks,
+    messageLogs,
+    loanApplications,
+    bankDebitTransactions,
+    staffAccounts,
+  ]);
 
   // Persist to localStorage whenever working locally or migrating
   useEffect(() => {
@@ -474,6 +646,18 @@ export default function App() {
           staffAccounts: mergedStaffAccounts,
           tasks: mergedTasks,
         });
+        void syncSnapshotToCloudSql({
+          company: preConnectSnapshot.company,
+          loanTypes: preConnectSnapshot.loanTypes,
+          customers: mergedCustomers,
+          loans: mergedLoans,
+          repayments: preConnectSnapshot.repayments,
+          tasks: mergedTasks,
+          messageLogs: preConnectSnapshot.messageLogs,
+          applications: preConnectSnapshot.loanApplications,
+          bankDebitTransactions: preConnectSnapshot.bankDebitTransactions,
+          staffAccounts: mergedStaffAccounts,
+        });
         setSyncNotice(
           `Wingu limeunganishwa (${summary.databaseId}): Wateja ${summary.customersSynced} na Mikopo ${summary.loansSynced} vimehifadhiwa salama.`,
         );
@@ -500,6 +684,18 @@ export default function App() {
         bankDebitTransactions,
         staffAccounts,
         tasks,
+      });
+      void syncSnapshotToCloudSql({
+        company,
+        loanTypes,
+        customers,
+        loans,
+        repayments,
+        tasks,
+        messageLogs,
+        applications: loanApplications,
+        bankDebitTransactions,
+        staffAccounts,
       });
       setSyncNotice(
         `Faili na taarifa zote zimehifadhiwa kwenye wingu kikamilifu (Wateja ${summary.customersSynced}, Mikopo ${summary.loansSynced}).`,
@@ -733,6 +929,106 @@ export default function App() {
 
     setRepayModalLoan(null);
     setActiveReceipt(newRepayment);
+
+    if (autoReceiptSmsEnabled && hasPermission(authSession, 'send_messages')) {
+      const targetCustomer = customers.find((c) => c.id === loan.customerId);
+      if (targetCustomer && normalizeTzPhone(targetCustomer.phone)) {
+        const paidSoFar = getLoanPaidTotal(updatedLoan);
+        const receiptBody = `Asante ${targetCustomer.fullName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(amount)} (Risiti #${receiptNum}). Jumla uliyolipa: ${formatTZS(paidSoFar)}, Salio lililobaki: ${formatTZS(balanceAfter)}.`;
+        void sendSmsViaApi(
+          {
+            customerId: targetCustomer.id,
+            customerName: targetCustomer.fullName,
+            recipientPhone: targetCustomer.phone,
+            messageBody: receiptBody,
+          },
+          'receipt',
+        )
+          .then((smsRes) =>
+            handleLogMessage({
+              customerId: targetCustomer.id,
+              channel: 'sms',
+              recipientPhone: smsRes.recipientPhone || targetCustomer.phone,
+              messageBody: `[Ref: ${smsRes.gatewayReference}] ${receiptBody}`.slice(0, 1000),
+              amountPaidSnapshot: paidSoFar,
+              amountOwedSnapshot: balanceAfter,
+            }),
+          )
+          .catch((err) => console.warn('[AutoReceiptSMS]', err));
+      }
+    }
+  };
+
+  const handleDeleteRepayment = async (repayment: Repayment) => {
+    if (!hasPermission(authSession, 'collect_repayments')) {
+      throw new Error('Huna ruhusa ya kufuta marejesho.');
+    }
+    const parentLoan = loans.find((l) => l.id === repayment.loanId) || null;
+    let updatedLoan: Loan | null = null;
+    if (parentLoan) {
+      const remainingForLoan = repayments.filter(
+        (r) => r.id !== repayment.id && r.loanId === parentLoan.id,
+      );
+      const sumPrincipal = Math.round(
+        remainingForLoan.reduce((s, r) => s + (r.principalPortion || 0), 0),
+      );
+      const sumInterest = Math.round(
+        remainingForLoan.reduce((s, r) => s + (r.interestPortion || 0), 0),
+      );
+      const sumPenalty = Math.round(
+        remainingForLoan.reduce((s, r) => s + (r.penaltyPortion || 0), 0),
+      );
+      const nextPaidPrincipal = Math.max(
+        0,
+        Math.min(parentLoan.totalPaidPrincipal || 0, sumPrincipal),
+      );
+      const nextPaidInterest = Math.max(
+        0,
+        Math.min(parentLoan.totalPaidInterest || 0, sumInterest),
+      );
+      const nextPaidPenalty = Math.max(
+        0,
+        Math.min(parentLoan.totalPaidPenalty || 0, sumPenalty),
+      );
+      const paidTotal = nextPaidPrincipal + nextPaidInterest + nextPaidPenalty;
+      const newRemaining = Math.max(0, (parentLoan.totalDue || 0) - paidTotal);
+      const nextStatus: Loan['status'] =
+        newRemaining === 0
+          ? 'completed'
+          : (parentLoan.penaltyApplied || 0) > 0 ||
+              (Boolean(parentLoan.endDate) && parentLoan.endDate < todayISO())
+            ? 'overdue'
+            : 'active';
+
+      updatedLoan = {
+        ...parentLoan,
+        totalPaidPrincipal: nextPaidPrincipal,
+        totalPaidInterest: nextPaidInterest,
+        totalPaidPenalty: nextPaidPenalty,
+        status: nextStatus,
+      };
+    }
+
+    const linkedTxIds = bankDebitTransactions
+      .filter((t) => t.repaymentId === repayment.id)
+      .map((t) => t.id);
+
+    if (isCloudReady && cloudUser) {
+      await firestoreDeleteRepaymentAndRecalculateLoan(repayment.id, updatedLoan, linkedTxIds);
+      void deleteRepaymentFromCloudSql(repayment.id);
+    }
+
+    setRepayments((prev) => prev.filter((r) => r.id !== repayment.id));
+    if (linkedTxIds.length > 0) {
+      setBankDebitTransactions((prev) => prev.filter((t) => t.repaymentId !== repayment.id));
+    }
+    if (updatedLoan) {
+      setLoans((prev) => prev.map((l) => (l.id === updatedLoan.id ? updatedLoan : l)));
+    }
+    setActiveReceipt((prev) => (prev?.id === repayment.id ? null : prev));
+    setSyncNotice(
+      `Rejesho #${repayment.receiptNumber} (${formatTZS(repayment.amount)}) limefutwa na salio la mkopo limesasishwa.`,
+    );
   };
 
   const handleExecuteSingleBankDebit = async (params: {
@@ -807,6 +1103,35 @@ export default function App() {
     setSyncNotice(
       `Makato ya ${formatTZS(params.amount)} (${getBankDisplayLabel(params.bankCode)}) yamekamilika kwa ${params.customer.fullName}.`,
     );
+
+    if (
+      autoReceiptSmsEnabled &&
+      hasPermission(authSession, 'send_messages') &&
+      normalizeTzPhone(params.customer.phone)
+    ) {
+      const paidSoFar = getLoanPaidTotal(updatedLoan);
+      const receiptBody = `Asante ${params.customer.fullName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(params.amount)} kupitia makato ya benki (Risiti #${receiptNum}). Salio lililobaki: ${formatTZS(balanceAfter)}.`;
+      void sendSmsViaApi(
+        {
+          customerId: params.customer.id,
+          customerName: params.customer.fullName,
+          recipientPhone: params.customer.phone,
+          messageBody: receiptBody,
+        },
+        'receipt',
+      )
+        .then((smsRes) =>
+          handleLogMessage({
+            customerId: params.customer.id,
+            channel: 'sms',
+            recipientPhone: smsRes.recipientPhone || params.customer.phone,
+            messageBody: `[Ref: ${smsRes.gatewayReference}] ${receiptBody}`.slice(0, 1000),
+            amountPaidSnapshot: paidSoFar,
+            amountOwedSnapshot: balanceAfter,
+          }),
+        )
+        .catch((err) => console.warn('[AutoBankReceiptSMS]', err));
+    }
   };
 
   const handleExecuteBatchBankDebit = async (
@@ -1181,6 +1506,26 @@ export default function App() {
     );
   };
 
+  const handleToggleAutoReceiptSms = (enabled: boolean) => {
+    setAutoReceiptSmsEnabled(enabled);
+    saveAutoReminderPrefs({ autoReceiptSmsEnabled: enabled });
+    setSyncNotice(
+      enabled
+        ? 'SMS ya risiti papo hapo baada ya malipo imewashwa.'
+        : 'SMS ya risiti papo hapo baada ya malipo imezimwa.',
+    );
+  };
+
+  const handleToggleAutoLoanApprovalSms = (enabled: boolean) => {
+    setAutoLoanApprovalSmsEnabled(enabled);
+    saveAutoReminderPrefs({ autoLoanApprovalSmsEnabled: enabled });
+    setSyncNotice(
+      enabled
+        ? 'SMS ya taarifa pindi mkopo unapopitishwa imewashwa.'
+        : 'SMS ya taarifa pindi mkopo unapopitishwa imezimwa.',
+    );
+  };
+
   const handleSendTomorrowSmsSingle = async (item: TomorrowReminderItem) => {
     const body = buildTomorrowReminderMessage(
       item.customer.fullName,
@@ -1422,6 +1767,17 @@ export default function App() {
       'id' | 'ownerId' | 'status' | 'submittedDate' | 'createdAt' | 'updatedAt'
     >,
   ): Promise<string> => {
+    if (
+      (appData.idType !== 'nida' && appData.idType !== 'employee') ||
+      !(appData.idNumber || '').trim() ||
+      !isSafeAttachmentDataUrl(appData.idAttachmentDataUrl) ||
+      !(appData.idAttachmentName || '').trim()
+    ) {
+      throw new Error(
+        'Ni lazima kuchagua aina ya kitambulisho, kujaza namba yake, na kuambatanisha picha au PDF ya kitambulisho.',
+      );
+    }
+
     const newApp: LoanApplication = {
       ...appData,
       id: makeId('app'),
@@ -1524,11 +1880,20 @@ export default function App() {
         application.bankName ||
           application.bankAccountNumber ||
           application.isGovernmentEmployee ||
-          application.checkNumber,
+          application.checkNumber ||
+          application.idAttachmentDataUrl ||
+          application.idNumber ||
+          application.idType,
       );
       const updatedCust: Customer = hasBankUpdates
         ? {
             ...existingCustomer,
+            idType: application.idType || existingCustomer.idType || '',
+            idNumber: application.idNumber || existingCustomer.idNumber || '',
+            idAttachmentName:
+              application.idAttachmentName || existingCustomer.idAttachmentName || '',
+            idAttachmentDataUrl:
+              application.idAttachmentDataUrl || existingCustomer.idAttachmentDataUrl || '',
             bankName: application.bankName || existingCustomer.bankName || '',
             bankAccountNumber:
               application.bankAccountNumber || existingCustomer.bankAccountNumber || '',
@@ -1559,7 +1924,10 @@ export default function App() {
         fullName: application.fullName,
         phone: application.phone,
         email: application.email || '',
+        idType: application.idType || '',
         idNumber: application.idNumber || '',
+        idAttachmentName: application.idAttachmentName || '',
+        idAttachmentDataUrl: application.idAttachmentDataUrl || '',
         street: application.street,
         district: application.district,
         occupation: application.occupation || '',
@@ -1601,6 +1969,34 @@ export default function App() {
           : a,
       ),
     );
+
+    if (
+      autoLoanApprovalSmsEnabled &&
+      hasPermission(authSession, 'send_messages') &&
+      normalizeTzPhone(application.phone)
+    ) {
+      const approvalBody = `Hongera ${application.fullName}! Ombi lako la mkopo (${application.loanTypeName}) la ${formatTZS(calc.principal)} limeidhinishwa na ${company.companyName}. Jumla ya marejesho ni ${formatTZS(calc.totalPayable)} hadi ${formatDateSW(calc.endDate)}. Simu: ${company.phone}.`;
+      void sendSmsViaApi(
+        {
+          customerId,
+          customerName: application.fullName,
+          recipientPhone: application.phone,
+          messageBody: approvalBody,
+        },
+        'loan_approved',
+      )
+        .then((smsRes) =>
+          handleLogMessage({
+            customerId,
+            channel: 'sms',
+            recipientPhone: smsRes.recipientPhone || application.phone,
+            messageBody: `[Ref: ${smsRes.gatewayReference}] ${approvalBody}`.slice(0, 1000),
+            amountPaidSnapshot: 0,
+            amountOwedSnapshot: calc.totalPayable,
+          }),
+        )
+        .catch((err) => console.warn('[AutoLoanApprovalSMS]', err));
+    }
   };
 
   const handleRejectApplication = async (
@@ -1855,7 +2251,9 @@ export default function App() {
   const canAccessActiveTab = hasTabAccess(authSession, activeTab);
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="relative min-h-screen flex bg-slate-50 text-slate-900">
+      {activeTab === 'dashboard' && <FallingBanknotesBg variant="dashboard" />}
+
       <Sidebar
         companyName={company.companyName}
         district={company.district}
@@ -1870,9 +2268,9 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0">
         {/* Top Workspace Header */}
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 no-print">
+        <header className="bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1970,6 +2368,23 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {!isCloudReady && (
+          <div className="px-4 sm:px-8 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3 no-print">
+            <span>
+              <strong>Hali ya Kifaa (Local):</strong> Ili kuvuta au kuunganisha taarifa zako zilizopo kwenye Deploy na Live (
+              <span className="font-semibold">www.mm-microfinance.co.tz</span>), unganisha akaunti yako ya Google Cloud.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleConnectGoogleCloud()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 whitespace-nowrap"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Unganisha Wingu (Google)</span>
+            </button>
+          </div>
+        )}
 
         {syncNotice && (
           <div className="px-4 sm:px-8 py-2 bg-slate-100 border-b border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-3 no-print">
@@ -2118,6 +2533,8 @@ export default function App() {
                   repayments={repayments}
                   onOpenRepay={(loan) => setRepayModalLoan(loan)}
                   onViewReceipt={(rep) => setActiveReceipt(rep)}
+                  onDeleteRepayment={handleDeleteRepayment}
+                  canManageRepayments={hasPermission(authSession, 'collect_repayments')}
                 />
               )}
 
@@ -2162,6 +2579,40 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'drive_picker' && (
+                <GoogleDrivePickerView
+                  customers={customers}
+                  onAttachIdToCustomer={handleUpdateCustomer}
+                  onOpenForms={() => setActiveTab('google_forms')}
+                  onOpenSlides={() => setActiveTab('slides')}
+                />
+              )}
+
+              {activeTab === 'gmail' && (
+                <GmailView
+                  customers={customers}
+                  loans={loans}
+                  loanApplications={loanApplications}
+                  company={company}
+                  onLogMessage={handleLogMessage}
+                />
+              )}
+
+              {activeTab === 'contacts' && (
+                <GoogleContactsView
+                  customers={customers}
+                  company={company}
+                  onCreateCustomerFromContact={(customerData) =>
+                    handleCreateCustomerAndLoan(customerData, null)
+                  }
+                  onOpenCustomerMessaging={(custId) => {
+                    setPreselectedMessageCustomerId(custId);
+                    setActiveTab('messaging');
+                  }}
+                  onOpenGmail={() => setActiveTab('gmail')}
+                />
+              )}
+
               {activeTab === 'messaging' && (
                 <MessagingView
                   customers={customers}
@@ -2172,11 +2623,15 @@ export default function App() {
                   tomorrowReminders={tomorrowReminders}
                   autoPushEnabled={autoPushEnabled}
                   autoSmsEnabled={autoSmsEnabled}
+                  autoReceiptSmsEnabled={autoReceiptSmsEnabled}
+                  autoLoanApprovalSmsEnabled={autoLoanApprovalSmsEnabled}
                   pushPermission={pushPermission}
                   preselectedCustomerId={preselectedMessageCustomerId}
                   onRequestPushPermission={handleRequestPushPermission}
                   onToggleAutoPush={handleToggleAutoPush}
                   onToggleAutoSms={handleToggleAutoSms}
+                  onToggleAutoReceiptSms={handleToggleAutoReceiptSms}
+                  onToggleAutoLoanApprovalSms={handleToggleAutoLoanApprovalSms}
                   onSendPushReminder={handleSendPushReminder}
                   onSendAllPushReminders={handleSendAllPushReminders}
                   onLogEmailReminder={handleLogEmailReminder}
@@ -2252,6 +2707,9 @@ export default function App() {
           customer={customers.find((c) => c.id === activeReceipt.customerId)}
           company={company}
           onClose={() => setActiveReceipt(null)}
+          onDeleteRepayment={
+            hasPermission(authSession, 'collect_repayments') ? handleDeleteRepayment : undefined
+          }
           onShareLogged={async (channel, messageBody, repayment, loan, customer) => {
             try {
               await handleLogMessage({

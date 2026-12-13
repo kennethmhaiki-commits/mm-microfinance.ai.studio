@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
@@ -9,10 +10,12 @@ import {
   MessageSquare,
   Printer,
   Share2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import { downloadReceiptPdf } from '../services/pdfStatement';
+import { OfficeStamp } from './OfficeStamp';
 import {
   buildReceiptHtml,
   buildReceiptShareText,
@@ -30,6 +33,7 @@ interface ReceiptModalProps {
   customer: Customer | undefined;
   company: CompanySettings;
   onClose: () => void;
+  onDeleteRepayment?: (repayment: Repayment) => Promise<void>;
   onShareLogged?: (
     channel: 'whatsapp' | 'sms',
     messageBody: string,
@@ -45,9 +49,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   customer,
   company,
   onClose,
+  onDeleteRepayment,
   onShareLogged,
 }) => {
   const [copiedText, setCopiedText] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const shareText = useMemo(() => {
     if (!repayment || !loan || !customer) return '';
@@ -121,8 +129,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     .join('-');
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full overflow-hidden my-auto">
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto print-modal-root">
+      <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full overflow-hidden my-auto print-modal-card">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 no-print">
           <h3 className="text-base font-semibold text-slate-900">
             Risiti ya Malipo ({repayment.receiptNumber})
@@ -231,7 +239,32 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
           )}
 
-          <p className="mt-4 text-xs text-center text-slate-500">
+          <div className="mt-5 pt-4 border-t border-slate-200 flex items-center justify-between gap-4">
+            <div className="text-[11px] text-slate-600 space-y-1">
+              <div className="font-semibold text-slate-800 uppercase">
+                Uthibitisho wa Ofisi
+              </div>
+              <div>
+                Risiti Na:{' '}
+                <span className="font-mono-num font-semibold text-slate-900">
+                  {repayment.receiptNumber}
+                </span>
+              </div>
+              <div>
+                Tarehe:{' '}
+                <span className="font-semibold text-slate-900">
+                  {formatDateSW(repayment.paymentDate)}
+                </span>
+              </div>
+            </div>
+            <OfficeStamp
+              dateStr={repayment.paymentDate}
+              dateLabel="TAREHE YA MALIPO"
+              size={132}
+            />
+          </div>
+
+          <p className="mt-3 text-xs text-center text-slate-500">
             Asante kwa kufanya rejesho lako kwa wakati. Risiti hii imetolewa na{' '}
             {company.companyName} ({OFFICIAL_DOMAIN}).
           </p>
@@ -296,6 +329,74 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
           </div>
         </div>
+
+        {onDeleteRepayment && (
+          <div className="px-6 py-3 bg-red-50/60 border-t border-red-200/80 no-print">
+            {!confirmingDelete ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-red-900">
+                  Rejesho hili liliingizwa kimakosa?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteError(null);
+                    setConfirmingDelete(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-300 hover:bg-red-50 rounded-lg"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Futa Rejesho (Kimakosa)</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-start gap-2 text-xs text-red-900 font-medium">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
+                  <span>
+                    Futa risiti #{repayment.receiptNumber} ({formatTZS(repayment.amount)}) na urudishe salio la mkopo wa {customer.fullName}?
+                  </span>
+                </div>
+                {deleteError && (
+                  <div className="text-xs text-red-800 font-semibold">{deleteError}</div>
+                )}
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      setDeleteError(null);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                  >
+                    Ghairi
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={async () => {
+                      setDeleting(true);
+                      setDeleteError(null);
+                      try {
+                        await onDeleteRepayment(repayment);
+                      } catch (err) {
+                        setDeleteError(
+                          err instanceof Error ? err.message : 'Imeshindikana kufuta rejesho.',
+                        );
+                        setDeleting(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{deleting ? 'Inafuta...' : 'Ndio, Futa Sasa'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 no-print">
           <button

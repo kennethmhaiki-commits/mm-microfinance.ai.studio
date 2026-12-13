@@ -21,10 +21,67 @@
   font-variant-numeric: tabular-nums;
 }
 
+.tzs-falling-note {
+  will-change: transform, opacity;
+}
+
+@keyframes tzs-banknote-fall {
+  0% {
+    transform: translate3d(0, -140px, 0) rotate(var(--start-rot, -12deg));
+    opacity: 0;
+  }
+  5% {
+    opacity: 1;
+  }
+  50% {
+    transform: translate3d(var(--sway-x, 22px), 52vh, 0) rotate(var(--mid-rot, 2deg));
+    opacity: 1;
+  }
+  94% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 108vh, 0) rotate(var(--end-rot, 14deg));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tzs-falling-note {
+    animation: none !important;
+    top: var(--reduced-top, 18vh) !important;
+    opacity: 0.88 !important;
+    transform: translate3d(0, 0, 0) rotate(var(--start-rot, -8deg)) !important;
+  }
+}
+
 @media print {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body:has(.print-modal-root) *:not(.print-modal-root):not(.print-modal-root *):not(:has(.print-modal-root)) {
+    display: none !important;
+  }
+  .print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .print-modal-card {
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    margin: 0 !important;
   }
   .no-print {
     display: none !important;
@@ -37,5 +94,6 @@
     padding: 0 !important;
     border: none !important;
     box-shadow: none !important;
+    overflow: visible !important;
   }
 }

@@ -226,9 +226,9 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
   }, [activeKey, chartData, summary.bestPeriod]);
 
   return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
       {/* Header & Controls */}
-      <div className="px-6 py-4 bg-gradient-to-r from-sky-50/70 via-white to-emerald-50/60 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+      <div className="px-6 py-4 bg-gradient-to-r from-sky-50/65 via-white/70 to-emerald-50/55 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
             Ripoti ya Kina ya Mapato (Chati ya Pau)

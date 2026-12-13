@@ -174,9 +174,21 @@
           "type": "string",
           "maxLength": 120
         },
+        "idType": {
+          "type": "string",
+          "enum": ["", "nida", "employee"]
+        },
         "idNumber": {
           "type": "string",
           "maxLength": 60
+        },
+        "idAttachmentName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "idAttachmentDataUrl": {
+          "type": "string",
+          "maxLength": 350000
         },
         "street": {
           "type": "string",
@@ -531,9 +543,21 @@
           "type": "string",
           "maxLength": 120
         },
+        "idType": {
+          "type": "string",
+          "enum": ["", "nida", "employee"]
+        },
         "idNumber": {
           "type": "string",
           "maxLength": 60
+        },
+        "idAttachmentName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "idAttachmentDataUrl": {
+          "type": "string",
+          "maxLength": 350000
         },
         "street": {
           "type": "string",

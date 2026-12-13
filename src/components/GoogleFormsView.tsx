@@ -42,6 +42,7 @@ import {
   mapGoogleFormResponseToApplication,
   trashGoogleForm,
 } from '../services/googleFormsApi';
+import { openGooglePicker } from '../services/googlePickerApi';
 
 interface GoogleFormsViewProps {
   company: CompanySettings;
@@ -495,11 +496,44 @@ export const GoogleFormsView: React.FC<GoogleFormsViewProps> = ({
               </button>
             </section>
 
-            {/* Open Form Directly by URL or Form ID */}
+            {/* Open Form Directly by URL, Form ID, or Google Picker */}
             <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                <Link2 className="w-4 h-4 text-blue-700" />
-                <span>Fungua Fomu kwa Link au Form ID</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-blue-700" />
+                  <span>Fungua Fomu kwa Link, ID au Google Picker</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingFormDetail}
+                  onClick={async () => {
+                    if (!accessToken) {
+                      setNeedsAuth(true);
+                      return;
+                    }
+                    setErrorMsg('');
+                    try {
+                      const picked = await openGooglePicker({
+                        accessToken,
+                        filterMode: 'forms',
+                        multiSelect: false,
+                        title: 'Chagua Google Form Kutoka Drive',
+                      });
+                      if (picked[0]) {
+                        setDirectFormInput(picked[0].id);
+                        await handleInspectForm(picked[0].id, accessToken);
+                      }
+                    } catch (err) {
+                      setErrorMsg(
+                        err instanceof Error ? err.message : 'Imeshindwa kufungua Google Picker.',
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-50"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Chagua na Picker</span>
+                </button>
               </div>
               <form
                 onSubmit={(e) => {

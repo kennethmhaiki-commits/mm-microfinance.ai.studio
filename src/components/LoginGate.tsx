@@ -15,6 +15,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import {
+  ApplicantIdType,
   AuthSession,
   BankCode,
   CompanySettings,
@@ -29,6 +30,8 @@ import {
   loginWithCredentials,
 } from '../services/authApi';
 import { BANK_OPTIONS } from '../services/bankDebitApi';
+import { normalizeCompanyEmail } from '../services/dataStore';
+import { buildMailtoHref } from '../services/notifications';
 import {
   calculateLoan,
   formatDateSW,
@@ -37,6 +40,9 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
+import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
+import { FallingBanknotesBg } from './FallingBanknotesBg';
+import { IdAttachmentField } from './IdAttachmentControls';
 
 interface LoginGateProps {
   company: CompanySettings;
@@ -124,7 +130,10 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [appEmail, setAppEmail] = useState('');
+  const [idType, setIdType] = useState<ApplicantIdType>('nida');
   const [idNumber, setIdNumber] = useState('');
+  const [idAttachmentName, setIdAttachmentName] = useState('');
+  const [idAttachmentDataUrl, setIdAttachmentDataUrl] = useState('');
   const [street, setStreet] = useState('');
   const [district, setDistrict] = useState(company.district || 'TANDAHIMBA');
   const [occupation, setOccupation] = useState('');
@@ -264,6 +273,20 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       setAppError('Namba ya simu ya mwombaji na ya mdhamini lazima ziwe na angalau tarakimu 5.');
       return;
     }
+    if (idType !== 'nida' && idType !== 'employee') {
+      setAppError('Tafadhali chagua aina ya kitambulisho (NIDA au Kitambulisho cha Mfanyakazi).');
+      return;
+    }
+    if (idNumber.trim().length < 3) {
+      setAppError('Tafadhali jaza namba ya kitambulisho chako (angalau herufi/tarakimu 3).');
+      return;
+    }
+    if (!isSafeAttachmentDataUrl(idAttachmentDataUrl) || !idAttachmentName.trim()) {
+      setAppError(
+        'Ni lazima kuambatanisha (upload) picha au PDF ya kitambulisho chako kabla ya kutuma ombi.',
+      );
+      return;
+    }
     if (amt < 1000) {
       setAppError('Kiasi unachoomba lazima kiwe angalau Tsh 1,000.');
       return;
@@ -275,7 +298,10 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         fullName: fullName.trim(),
         phone: phone.trim(),
         email: appEmail.trim(),
+        idType,
         idNumber: idNumber.trim(),
+        idAttachmentName,
+        idAttachmentDataUrl,
         street: street.trim(),
         district: district.trim() || company.district || 'TANDAHIMBA',
         occupation: occupation.trim(),
@@ -308,7 +334,10 @@ export const LoginGate: React.FC<LoginGateProps> = ({
     setFullName('');
     setPhone('');
     setAppEmail('');
+    setIdType('nida');
     setIdNumber('');
+    setIdAttachmentName('');
+    setIdAttachmentDataUrl('');
     setStreet('');
     setOccupation('');
     setWitnessName('');
@@ -336,37 +365,45 @@ export const LoginGate: React.FC<LoginGateProps> = ({
       .split('/')[0]
       .trim() || '0627583847';
   const primaryWaPhone = normalizeTzPhone(primaryPhone) || '255627583847';
+  const companyEmail = normalizeCompanyEmail(company.email);
   const generalFollowUpWaHref = `https://wa.me/${primaryWaPhone}?text=${encodeURIComponent(
     `Habari ${company.companyName}, nimetuma maombi ya mkopo kupitia mtandao (${OFFICIAL_DOMAIN}) na ninawasiliana kwa ajili ya marejeo.`,
   )}`;
+  const generalFollowUpMailHref = buildMailtoHref(
+    companyEmail,
+    `Marejeo ya Maombi ya Mkopo Mtandaoni - ${company.companyName || 'MM-MICROFINANCE'}`,
+    `Habari ${company.companyName || 'MM-MICROFINANCE'},\n\nNimetuma maombi ya mkopo kupitia mtandao (${OFFICIAL_DOMAIN}) na ninawasiliana kwa ajili ya marejeo na uhakiki.\n\nAsante.`,
+  );
 
   return (
     <div
-      className={`min-h-screen ${currentPalette.bg} transition-colors duration-700 flex flex-col items-center justify-center p-4 sm:p-6`}
+      className={`relative overflow-x-hidden min-h-screen ${currentPalette.bg} transition-colors duration-700 flex flex-col items-center justify-center p-4 sm:p-6`}
     >
+      <FallingBanknotesBg variant="login" />
+
       {/* Dynamic 1-second fade-in/out welcome banner */}
-      <div className="mb-5 text-center max-w-xl px-4">
+      <div className="relative z-10 mb-5 text-center max-w-xl px-4">
         <div
           className={`transition-all duration-700 ${
             textVisible ? 'opacity-100 translate-y-0' : 'opacity-10 translate-y-1.5'
           }`}
         >
-          <div className={`text-xl sm:text-2xl font-bold tracking-tight text-white`}>
+          <div className={`text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-sm`}>
             KARIBU {company.companyName || 'MM-MICROFINANCE'}
           </div>
-          <div className={`text-xs sm:text-sm mt-1 ${currentPalette.textAccent}`}>
+          <div className={`text-xs sm:text-sm mt-1 ${currentPalette.textAccent} drop-shadow-sm`}>
             Huduma Bora za Mikopo ya Haraka, Salama na Marejesho Rahisi
           </div>
-          <div className="text-[11px] sm:text-xs font-semibold tracking-wide text-white/90 mt-1">
+          <div className="text-[11px] sm:text-xs font-semibold tracking-wide text-white/90 mt-1 drop-shadow-sm">
             {fullCompanyLocation}
           </div>
         </div>
       </div>
 
       <div
-        className={`w-full ${
+        className={`relative z-10 w-full ${
           portalMode === 'apply' ? 'max-w-3xl' : 'max-w-md'
-        } bg-white border border-slate-200 rounded-xl overflow-hidden transition-all shadow-lg`}
+        } bg-white/82 backdrop-blur-md border border-white/60 rounded-xl overflow-hidden transition-all shadow-2xl`}
       >
         {/* Brand Header + Mode Switcher */}
         <div className="p-6 pb-5 border-b border-slate-200 space-y-4">
@@ -643,8 +680,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     TANGAZO KWA WAOMBAJI WA MTANDAONI:
                   </strong>
                   Baada ya kutuma maombi ya mkopo kwenye mtandao, tafadhali usisahau kuwasiliana
-                  nasi kwa <strong>kupiga simu</strong> au <strong>kubonyeza kitufe cha WhatsApp</strong>{' '}
-                  hapa chini kwa ajili ya <strong>marejeo</strong> na ufuatiliaji wa haraka.
+                  nasi kwa <strong>kupiga simu</strong>, <strong>kubonyeza WhatsApp</strong> au{' '}
+                  <strong>kutuma email ({companyEmail})</strong> kwa ajili ya <strong>marejeo</strong> na ufuatiliaji wa haraka.
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -663,6 +700,13 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>Bonyeza WhatsApp</span>
+                </a>
+                <a
+                  href={generalFollowUpMailHref}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 whitespace-nowrap"
+                >
+                  <Mail className="w-3.5 h-3.5 text-amber-800" />
+                  <span>Tuma Email</span>
                 </a>
               </div>
             </div>
@@ -686,18 +730,21 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   <p className="mt-2 text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
                     Maombi yako ya <strong>{formatTZS(previewCalc.principal)}</strong> yamewasilishwa kwa{' '}
                     <strong>{company.companyName}</strong> kwa uhakiki na kupitishwa. Tutawasiliana nawe kupitia simu{' '}
-                    <span className="font-mono-num">{phone}</span>.
+                    <span className="font-mono-num">{phone}</span> au email{' '}
+                    <span className="font-semibold text-slate-800">{companyEmail}</span>.
                   </p>
                 </div>
 
-                <div className="max-w-lg mx-auto p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 text-left flex items-start gap-2">
-                  <Megaphone className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
-                  <span>
-                    <strong>KUMBUKA KWA MAREJEO:</strong> Tafadhali usisahau kuwasiliana na ofisi
-                    baada ya kutuma maombi haya kwa <strong>kupiga simu</strong> au{' '}
-                    <strong>kubonyeza kitufe cha WhatsApp</strong> hapa chini ili kukamilisha
-                    uhakiki wa ombi lako.
-                  </span>
+                <div className="max-w-lg mx-auto p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 text-left space-y-1.5">
+                  <div className="flex items-start gap-2">
+                    <Megaphone className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+                    <span>
+                      <strong>KUMBUKA KWA MAREJEO:</strong> Tafadhali usisahau kuwasiliana na ofisi
+                      baada ya kutuma maombi haya kwa <strong>kupiga simu</strong>,{' '}
+                      <strong>kubonyeza WhatsApp</strong> au <strong>kutuma email ({companyEmail})</strong>{' '}
+                      ili kukamilisha uhakiki wa ombi lako.
+                    </span>
+                  </div>
                 </div>
 
                 <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
@@ -719,6 +766,17 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     <MessageCircle className="w-3.5 h-3.5" />
                     <span>Wasiliana WhatsApp (Marejeo)</span>
                   </a>
+                  <a
+                    href={buildMailtoHref(
+                      companyEmail,
+                      `Marejeo ya Ombi la Mkopo (${submittedRef}) - ${fullName}`,
+                      `Habari ${company.companyName},\n\nNimeomba mkopo online kupitia ${OFFICIAL_DOMAIN}.\nNamba ya Kumbukumbu: ${submittedRef}\nJina la Mwombaji: ${fullName}\nSimu: ${phone}\nKiasi Kilichoombwa: ${formatTZS(previewCalc.principal)}\n\nTafadhali naomba marejeo ya uhakiki wa ombi langu. Asante.`,
+                    )}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Tuma Email (Marejeo)</span>
+                  </a>
                   <button
                     type="button"
                     onClick={resetApplicationForm}
@@ -730,13 +788,22 @@ export const LoginGate: React.FC<LoginGateProps> = ({
               </div>
             ) : (
               <form onSubmit={handleApplicationSubmit} className="space-y-5">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Fomu ya Wateja wa Mtandaoni (Omba Mkopo)
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Jaza taarifa zako kwa usahihi ili ombi lako liweze kupitiwa na kupitishwa kwenye mfumo
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Fomu ya Wateja wa Mtandaoni (Omba Mkopo)
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Jaza taarifa zako kwa usahihi ili ombi lako liweze kupitiwa na kupitishwa kwenye mfumo
+                    </p>
+                  </div>
+                  <a
+                    href={generalFollowUpMailHref}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>{companyEmail}</span>
+                  </a>
                 </div>
 
                 {/* Mandatory Follow-up Notice before/during online application */}
@@ -745,8 +812,9 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     <Megaphone className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
                     <p className="text-xs text-amber-950 leading-relaxed">
                       <strong>TANGAZO MUHIMU:</strong> Baada ya kutuma maombi kwenye mtandao,
-                      usisahau kuwasiliana nasi kwa <strong>kupiga simu</strong> au{' '}
-                      <strong>kubonyeza kitufe cha WhatsApp</strong> kwa ajili ya{' '}
+                      usisahau kuwasiliana nasi kwa <strong>kupiga simu</strong>,{' '}
+                      <strong>WhatsApp</strong> au kupitia email rasmi{' '}
+                      <strong className="underline">{companyEmail}</strong> kwa ajili ya{' '}
                       <strong>marejeo</strong>.
                     </p>
                   </div>
@@ -766,6 +834,13 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span>WhatsApp</span>
+                    </a>
+                    <a
+                      href={generalFollowUpMailHref}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 whitespace-nowrap"
+                    >
+                      <Mail className="w-3.5 h-3.5 text-amber-800" />
+                      <span>Tuma Email</span>
                     </a>
                   </div>
                 </div>
@@ -809,19 +884,6 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                       onChange={(e) => setAppEmail(e.target.value)}
                       placeholder="jina@gmail.com"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Namba ya Kitambulisho (NIDA/Kura)
-                    </label>
-                    <input
-                      type="text"
-                      value={idNumber}
-                      onChange={(e) => setIdNumber(e.target.value)}
-                      placeholder="NIDA / Mpiga Kura"
-                      className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg"
                     />
                   </div>
 
@@ -954,6 +1016,24 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                   </div>
                 </div>
 
+                <IdAttachmentField
+                  idType={idType}
+                  idNumber={idNumber}
+                  idAttachmentName={idAttachmentName}
+                  idAttachmentDataUrl={idAttachmentDataUrl}
+                  onChangeIdType={setIdType}
+                  onChangeIdNumber={setIdNumber}
+                  onChangeAttachment={(name, dataUrl) => {
+                    setIdAttachmentName(name);
+                    setIdAttachmentDataUrl(dataUrl);
+                    if (dataUrl) {
+                      setAppError('');
+                    }
+                  }}
+                  requiredAttachment
+                  errorHighlight={Boolean(appError && !isSafeAttachmentDataUrl(idAttachmentDataUrl))}
+                />
+
                 <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1080,7 +1160,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         )}
 
         {/* Company Address, Phones & Email Footer on Login Gate */}
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-2 text-xs text-slate-600">
+        <div className="px-6 py-4 bg-slate-50/75 border-t border-slate-200/80 space-y-2 text-xs text-slate-600">
           <div className="font-semibold text-slate-800">
             Mawasiliano na Anuani ya Kampuni ({company.companyName})
           </div>
@@ -1108,10 +1188,10 @@ export const LoginGate: React.FC<LoginGateProps> = ({
             <div className="flex items-center gap-1.5">
               <Mail className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <a
-                href={`mailto:${company.email || 'kennethmhaiki8@gmail.com'}`}
+                href={`mailto:${companyEmail}`}
                 className="font-medium text-slate-900 hover:text-emerald-700"
               >
-                {company.email || 'kennethmhaiki8@gmail.com'}
+                {companyEmail}
               </a>
             </div>
             <div className="flex items-center gap-1.5">

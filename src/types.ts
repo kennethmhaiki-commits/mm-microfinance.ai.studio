@@ -7,6 +7,7 @@ export type ApplicationStatus = 'pending' | 'approved' | 'rejected';
 export type BankCode = 'NMB' | 'CRDB' | 'EXIM' | 'MWALIMU';
 export type BankDebitCode = BankCode | 'GOV_PAYROLL';
 export type BankDeductionType = 'bank_direct_debit' | 'gov_check_number';
+export type ApplicantIdType = '' | 'nida' | 'employee';
 
 export type ViewTab =
   | 'dashboard'
@@ -19,6 +20,9 @@ export type ViewTab =
   | 'bank_debit'
   | 'slides'
   | 'google_forms'
+  | 'drive_picker'
+  | 'gmail'
+  | 'contacts'
   | 'messaging'
   | 'calculator'
   | 'contract'
@@ -110,7 +114,10 @@ export interface Customer {
   fullName: string;
   phone: string;
   email?: string;
+  idType?: ApplicantIdType;
   idNumber?: string;
+  idAttachmentName?: string;
+  idAttachmentDataUrl?: string;
   street: string;
   district: string;
   occupation?: string;
@@ -227,7 +234,10 @@ export interface LoanApplication {
   fullName: string;
   phone: string;
   email?: string;
+  idType?: ApplicantIdType;
   idNumber?: string;
+  idAttachmentName?: string;
+  idAttachmentDataUrl?: string;
   street: string;
   district: string;
   occupation?: string;
@@ -265,6 +275,21 @@ export interface TomorrowReminderItem {
   alreadyEmailedToday: boolean;
   alreadySmsedToday: boolean;
   hasValidSmsPhone: boolean;
+}
+
+export interface RepaymentReminderQueueItem {
+  loan: Loan;
+  customer: Customer;
+  category: 'today' | 'tomorrow' | 'overdue';
+  periodNumber: number;
+  dueDate: string;
+  daysOverdue: number;
+  installmentRemaining: number;
+  totalPaid: number;
+  totalOwed: number;
+  alreadySmsedToday: boolean;
+  hasValidSmsPhone: boolean;
+  normalizedTzPhone: string;
 }
 
 export type TaskPriority = 'low' | 'medium' | 'high';

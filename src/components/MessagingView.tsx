@@ -1,18 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   Bell,
   BellRing,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   Copy,
   ExternalLink,
   Mail,
   MessageSquare,
   RefreshCw,
+  RotateCcw,
+  Search,
   Send,
+  ShieldCheck,
   Smartphone,
+  Sparkles,
   Users,
+  Wifi,
 } from 'lucide-react';
 import {
   CompanySettings,
@@ -21,18 +30,22 @@ import {
   LoanApplication,
   MessageChannel,
   MessageLog,
+  RepaymentReminderQueueItem,
   TomorrowReminderItem,
 } from '../types';
 import {
   buildAutoSmsLogPrefix,
+  buildDueTodayReminderMessage,
   buildLoanProcessingMessage,
+  buildOverdueReminderMessage,
   buildTomorrowReminderMessage,
   formatDateSW,
   formatTZS,
   getLoanPaidTotal,
   getLoanRemainingBalance,
+  getRepaymentReminderBuckets,
   LOAN_PROGRESS_STAGES,
-  normalizeTzPhone,
+  normalizeTzSmsPhone,
   todayISO,
   tomorrowISO,
 } from '../utils/finance';
@@ -43,10 +56,21 @@ import {
 } from '../services/notifications';
 import { formatFirestoreErrorForUser } from '../services/dataStore';
 import {
+  analyzeSmsText,
+  detectTzNetworkLabel,
   fetchSmsGatewayStatus,
+  fetchSmsLogs,
+  normalizeToGsm7,
+  retrySmsDispatchViaApi,
   sendBulkSmsViaApi,
   sendSmsViaApi,
+  sendTestSmsViaApi,
+  SendSmsResult,
+  simulateSmsWebhookReceipt,
+  SmsDispatchRecord,
   SmsGatewayStatus,
+  SmsVerifyConnectionResult,
+  verifySmsGatewayConnection,
 } from '../services/smsApi';
 
 interface MessagingViewProps {
@@ -58,11 +82,15 @@ interface MessagingViewProps {
   tomorrowReminders: TomorrowReminderItem[];
   autoPushEnabled: boolean;
   autoSmsEnabled: boolean;
+  autoReceiptSmsEnabled: boolean;
+  autoLoanApprovalSmsEnabled: boolean;
   pushPermission: PushPermissionState;
   preselectedCustomerId?: string | null;
   onRequestPushPermission: () => Promise<void>;
   onToggleAutoPush: (enabled: boolean) => void;
   onToggleAutoSms: (enabled: boolean) => void;
+  onToggleAutoReceiptSms: (enabled: boolean) => void;
+  onToggleAutoLoanApprovalSms: (enabled: boolean) => void;
   onSendPushReminder: (item: TomorrowReminderItem) => Promise<void>;
   onSendAllPushReminders: () => Promise<void>;
   onLogEmailReminder: (item: TomorrowReminderItem) => Promise<void>;
@@ -86,11 +114,15 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
   tomorrowReminders,
   autoPushEnabled,
   autoSmsEnabled,
+  autoReceiptSmsEnabled,
+  autoLoanApprovalSmsEnabled,
   pushPermission,
   preselectedCustomerId,
   onRequestPushPermission,
   onToggleAutoPush,
   onToggleAutoSms,
+  onToggleAutoReceiptSms,
+  onToggleAutoLoanApprovalSms,
   onSendPushReminder,
   onSendAllPushReminders,
   onLogEmailReminder,
@@ -124,10 +156,25 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
   // SMS Gateway API state
   const [smsGateway, setSmsGateway] = useState<SmsGatewayStatus | null>(null);
   const [loadingSmsStatus, setLoadingSmsStatus] = useState(false);
+  const [verifyingConn, setVerifyingConn] = useState(false);
+  const [connDiagnostic, setConnDiagnostic] = useState<SmsVerifyConnectionResult | null>(null);
   const [sendingSmsApi, setSendingSmsApi] = useState(false);
-  const [sendingTomorrowSms, setSendingTomorrowSms] = useState(false);
+  const [sendingQueueSms, setSendingQueueSms] = useState(false);
+  const [sendingSingleQueueKey, setSendingSingleQueueKey] = useState<string | null>(null);
+  const [reminderQueueTab, setReminderQueueTab] = useState<'today' | 'tomorrow' | 'overdue'>('today');
+  const [requireLiveOnly, setRequireLiveOnly] = useState(false);
   const [smsNotice, setSmsNotice] = useState('');
   const [smsError, setSmsError] = useState('');
+  const [testPhone, setTestPhone] = useState('');
+  const [testMessage, setTestMessage] = useState('');
+  const [sendingTestSms, setSendingTestSms] = useState(false);
+  const [testSmsResult, setTestSmsResult] = useState<SendSmsResult | null>(null);
+  const [showApiDetails, setShowApiDetails] = useState(false);
+  const [logStatusFilter, setLogStatusFilter] = useState<'all' | 'accepted' | 'delivered' | 'failed'>('all');
+  const [logSearchQuery, setLogSearchQuery] = useState('');
+  const [filteredLogs, setFilteredLogs] = useState<SmsDispatchRecord[] | null>(null);
+  const [retryingDispatchId, setRetryingDispatchId] = useState<string | null>(null);
+  const [webhookTestingRef, setWebhookTestingRef] = useState<string | null>(null);
 
   // Bulk SMS composer state
   const [bulkSelectedCustomerIds, setBulkSelectedCustomerIds] = useState<Set<string>>(new Set());
@@ -137,10 +184,10 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
   const [sendingBulkSms, setSendingBulkSms] = useState(false);
   const [bulkResultMsg, setBulkResultMsg] = useState('');
 
-  const loadSmsStatus = async () => {
+  const loadSmsStatus = async (checkBalance = false) => {
     setLoadingSmsStatus(true);
     try {
-      const status = await fetchSmsGatewayStatus();
+      const status = await fetchSmsGatewayStatus(checkBalance);
       setSmsGateway(status);
     } catch {
       // Non-blocking
@@ -150,8 +197,70 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
   };
 
   useEffect(() => {
-    void loadSmsStatus();
+    void loadSmsStatus(false);
   }, []);
+
+  useEffect(() => {
+    if (!showApiDetails) return;
+    let cancelled = false;
+    void fetchSmsLogs(logStatusFilter, logSearchQuery)
+      .then((res) => {
+        if (!cancelled) setFilteredLogs(res.logs);
+      })
+      .catch(() => {
+        // Fallback to recentDispatches
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showApiDetails, logStatusFilter, logSearchQuery, smsGateway?.totalDispatchedToday, smsGateway?.totalFailedToday]);
+
+  const handleVerifySmsConnection = async () => {
+    setVerifyingConn(true);
+    setSmsError('');
+    try {
+      const diag = await verifySmsGatewayConnection();
+      setConnDiagnostic(diag);
+      void loadSmsStatus(true);
+    } catch (err) {
+      setSmsError(err instanceof Error ? err.message : 'Imeshindwa kukagua muunganisho wa SMS API.');
+    } finally {
+      setVerifyingConn(false);
+    }
+  };
+
+  const handleRetrySmsDispatch = async (dispatchId: string) => {
+    setRetryingDispatchId(dispatchId);
+    setSmsError('');
+    setSmsNotice('');
+    try {
+      const res = await retrySmsDispatchViaApi(dispatchId);
+      setSmsNotice(`Imetumwa tena: ${res.statusMessage}`);
+      await loadSmsStatus(false);
+      const logsRes = await fetchSmsLogs(logStatusFilter, logSearchQuery);
+      setFilteredLogs(logsRes.logs);
+    } catch (err) {
+      setSmsError(err instanceof Error ? err.message : 'Imeshindwa kutuma tena SMS.');
+    } finally {
+      setRetryingDispatchId(null);
+    }
+  };
+
+  const handleSimulateDlr = async (ref: string) => {
+    setWebhookTestingRef(ref);
+    setSmsError('');
+    try {
+      await simulateSmsWebhookReceipt(ref, 'delivered');
+      setSmsNotice(`Uthibitisho wa kupokelewa (DLR) kwa rejea ${ref} umerekodiwa.`);
+      await loadSmsStatus(false);
+      const logsRes = await fetchSmsLogs(logStatusFilter, logSearchQuery);
+      setFilteredLogs(logsRes.logs);
+    } catch (err) {
+      setSmsError(err instanceof Error ? err.message : 'Imeshindwa kuthibitisha DLR.');
+    } finally {
+      setWebhookTestingRef(null);
+    }
+  };
 
   useEffect(() => {
     if (preselectedCustomerId) {
@@ -317,7 +426,10 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
     company,
   ]);
 
-  const normalizedPhone = activeRecipient ? normalizeTzPhone(activeRecipient.phone) : '';
+  const normalizedPhone = activeRecipient ? normalizeTzSmsPhone(activeRecipient.phone) : '';
+  const activeRecipientCarrier = activeRecipient
+    ? detectTzNetworkLabel(activeRecipient.phone)
+    : null;
   const whatsappUrl = normalizedPhone
     ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(messageText)}`
     : '#';
@@ -400,29 +512,76 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
     return map;
   }, [customers, loans]);
 
+  const buildQueueReminderText = (item: RepaymentReminderQueueItem): string => {
+    if (item.category === 'today') {
+      return buildDueTodayReminderMessage(
+        item.customer.fullName,
+        company.companyName,
+        item.installmentRemaining,
+        item.dueDate,
+        item.totalPaid,
+        item.totalOwed,
+        company.phone,
+      );
+    }
+    if (item.category === 'tomorrow') {
+      return buildTomorrowReminderMessage(
+        item.customer.fullName,
+        company.companyName,
+        item.installmentRemaining,
+        item.dueDate,
+        item.totalPaid,
+        item.totalOwed,
+        company.phone,
+      );
+    }
+    return buildOverdueReminderMessage(
+      item.customer.fullName,
+      company.companyName,
+      item.installmentRemaining,
+      item.dueDate,
+      item.daysOverdue,
+      item.totalPaid,
+      item.totalOwed,
+      company.phone,
+      item.loan.penaltyPercent ?? company.defaultPenaltyPercent,
+    );
+  };
+
   const handleSendSingleSmsApi = async () => {
     if (!activeRecipient || !messageText.trim()) return;
+    if (!normalizedPhone) {
+      setSmsError(
+        'Namba ya simu si ya Tanzania au si sahihi. Tumia mfumo wa 07XXXXXXXX, 06XXXXXXXX au +2557XXXXXXXX.',
+      );
+      return;
+    }
     setSendingSmsApi(true);
     setSmsError('');
     setSmsNotice('');
     try {
-      const res = await sendSmsViaApi({
-        customerId: activeRecipient.id,
-        customerName: activeRecipient.fullName,
-        recipientPhone: activeRecipient.phone,
-        messageBody: messageText.trim(),
-      });
+      const res = await sendSmsViaApi(
+        {
+          customerId: activeRecipient.id,
+          customerName: activeRecipient.fullName,
+          recipientPhone: activeRecipient.phone,
+          messageBody: messageText.trim(),
+        },
+        'manual',
+        requireLiveOnly,
+      );
       if (activeRecipient.isRegisteredCustomer) {
         await onLogMessage({
           customerId: activeRecipient.id,
           channel: 'sms',
-          recipientPhone: res.recipientPhone || activeRecipient.phone,
+          recipientPhone: res.recipientPhone || `+${normalizedPhone}`,
           messageBody: `[Ref: ${res.gatewayReference}] ${messageText.trim()}`,
           amountPaidSnapshot: financialSnapshot.totalPaid,
           amountOwedSnapshot: financialSnapshot.totalOwed,
         });
       }
       setSmsNotice(res.statusMessage);
+      void loadSmsStatus(false);
     } catch (err) {
       setSmsError(err instanceof Error ? err.message : 'Imeshindwa kutuma SMS kupitia API.');
     } finally {
@@ -430,19 +589,48 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
     }
   };
 
-  const handleSendTomorrowSmsSingle = async (item: TomorrowReminderItem) => {
+  const handleSendTestSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testPhone.trim()) return;
+    if (!normalizeTzSmsPhone(testPhone)) {
+      setSmsError('Weka namba halali ya Tanzania (mfano 0712345678, 0655123456 au +255712345678).');
+      return;
+    }
+    setSendingTestSms(true);
+    setSmsError('');
+    setSmsNotice('');
+    setTestSmsResult(null);
+    try {
+      const res = await sendTestSmsViaApi(
+        testPhone.trim(),
+        testMessage.trim() || undefined,
+        undefined,
+        requireLiveOnly,
+      );
+      setTestSmsResult(res);
+      setSmsNotice(res.statusMessage);
+      void loadSmsStatus(false);
+    } catch (err) {
+      setSmsError(err instanceof Error ? err.message : 'Imeshindwa kutuma SMS ya majaribio.');
+    } finally {
+      setSendingTestSms(false);
+    }
+  };
+
+  const handleSendQueueSmsSingle = async (item: RepaymentReminderQueueItem) => {
+    if (!item.hasValidSmsPhone) {
+      setSmsError(
+        `Namba ya ${item.customer.fullName} (${item.customer.phone}) si namba halali ya Tanzania (+255). Hariri wasifu wake kwanza.`,
+      );
+      return;
+    }
+    const rowKey = `${item.category}_${item.loan.id}_${item.periodNumber}`;
+    setSendingSingleQueueKey(rowKey);
     setSmsError('');
     setSmsNotice('');
     const todayStr = todayISO();
-    const body = buildTomorrowReminderMessage(
-      item.customer.fullName,
-      company.companyName,
-      item.installmentRemaining,
-      item.dueDate,
-      item.totalPaid,
-      item.totalOwed,
-      company.phone,
-    );
+    const body = buildQueueReminderText(item);
+    const triggerType = item.category === 'tomorrow' ? 'auto_24h' : 'manual';
     try {
       const res = await sendSmsViaApi(
         {
@@ -451,88 +639,103 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
           recipientPhone: item.customer.phone,
           messageBody: body,
         },
-        'auto_24h',
+        triggerType,
+        requireLiveOnly,
       );
-      markAutoSmsDispatchedLocally(
-        todayStr,
-        item.loan.id,
-        item.periodNumber,
-        res.gatewayReference,
-      );
-      const prefix = buildAutoSmsLogPrefix(
-        item.loan.id,
-        item.periodNumber,
-        res.gatewayReference,
-      );
+      if (item.category === 'tomorrow') {
+        markAutoSmsDispatchedLocally(
+          todayStr,
+          item.loan.id,
+          item.periodNumber,
+          res.gatewayReference,
+        );
+      }
+      const prefix =
+        item.category === 'tomorrow'
+          ? buildAutoSmsLogPrefix(item.loan.id, item.periodNumber, res.gatewayReference)
+          : `[Ref: ${res.gatewayReference}]`;
       await onLogMessage({
         customerId: item.customer.id,
         channel: 'sms',
-        recipientPhone: res.recipientPhone || item.customer.phone,
+        recipientPhone: res.recipientPhone || `+${item.normalizedTzPhone}`,
         messageBody: `${prefix} ${body}`.slice(0, 1000),
         amountPaidSnapshot: item.totalPaid,
         amountOwedSnapshot: item.totalOwed,
       });
       setSmsNotice(res.statusMessage);
+      void loadSmsStatus(false);
     } catch (err) {
       setSmsError(err instanceof Error ? err.message : 'Imeshindwa kutuma SMS.');
+    } finally {
+      setSendingSingleQueueKey(null);
     }
   };
 
-  const handleSendTomorrowSmsAll = async () => {
-    if (tomorrowReminders.length === 0) return;
-    setSendingTomorrowSms(true);
+  const handleSendQueueSmsAll = async (queueItems: RepaymentReminderQueueItem[]) => {
+    const validItems = queueItems.filter((item) => item.hasValidSmsPhone);
+    if (validItems.length === 0) {
+      setSmsError('Hakuna mteja mwenye namba halali ya Tanzania (+255) kwenye orodha hii.');
+      return;
+    }
+    setSendingQueueSms(true);
     setSmsError('');
     setSmsNotice('');
     const todayStr = todayISO();
+    const triggerType = reminderQueueTab === 'tomorrow' ? 'auto_24h' : 'manual';
     try {
-      const items = tomorrowReminders.map((item) => ({
+      const payloadItems = validItems.map((item) => ({
         customerId: item.customer.id,
         customerName: item.customer.fullName,
         recipientPhone: item.customer.phone,
-        messageBody: buildTomorrowReminderMessage(
-          item.customer.fullName,
-          company.companyName,
-          item.installmentRemaining,
-          item.dueDate,
-          item.totalPaid,
-          item.totalOwed,
-          company.phone,
-        ),
+        messageBody: buildQueueReminderText(item),
       }));
-      const batchRes = await sendBulkSmsViaApi(items, 'auto_24h');
+      const batchRes = await sendBulkSmsViaApi(
+        payloadItems,
+        triggerType,
+        undefined,
+        requireLiveOnly,
+      );
       for (let i = 0; i < batchRes.results.length; i++) {
         const r = batchRes.results[i];
         if (!r.success) continue;
-        const orig = tomorrowReminders[i];
-        markAutoSmsDispatchedLocally(
-          todayStr,
-          orig.loan.id,
-          orig.periodNumber,
-          r.gatewayReference,
-        );
-        const prefix = buildAutoSmsLogPrefix(
-          orig.loan.id,
-          orig.periodNumber,
-          r.gatewayReference,
-        );
+        const orig = validItems[i];
+        if (orig.category === 'tomorrow') {
+          markAutoSmsDispatchedLocally(
+            todayStr,
+            orig.loan.id,
+            orig.periodNumber,
+            r.gatewayReference,
+          );
+        }
+        const prefix =
+          orig.category === 'tomorrow'
+            ? buildAutoSmsLogPrefix(orig.loan.id, orig.periodNumber, r.gatewayReference)
+            : `[Ref: ${r.gatewayReference}]`;
         await onLogMessage({
           customerId: orig.customer.id,
           channel: 'sms',
-          recipientPhone: r.recipientPhone || orig.customer.phone,
-          messageBody: `${prefix} ${items[i].messageBody}`.slice(0, 1000),
+          recipientPhone: r.recipientPhone || `+${orig.normalizedTzPhone}`,
+          messageBody: `${prefix} ${payloadItems[i].messageBody}`.slice(0, 1000),
           amountPaidSnapshot: orig.totalPaid,
           amountOwedSnapshot: orig.totalOwed,
         });
       }
+      const tabLabel =
+        reminderQueueTab === 'today'
+          ? 'marejesho ya leo'
+          : reminderQueueTab === 'tomorrow'
+            ? 'masaa 24 kabla'
+            : 'waliochelewa';
       setSmsNotice(
-        `SMS ${batchRes.totalSent} za ukumbusho (masaa 24 kabla) zimetumwa kupitia API${
+        `SMS ${batchRes.totalSent} za ukumbusho (${tabLabel}) zimetumwa kwenda namba za Tanzania${
           batchRes.totalFailed > 0 ? ` (${batchRes.totalFailed} zimeshindikana)` : ''
         }.`,
       );
+      void loadSmsStatus(false);
     } catch (err) {
       setSmsError(err instanceof Error ? err.message : 'Imeshindwa kutuma SMS za kundi.');
     } finally {
-      setSendingTomorrowSms(false);
+      setSendingQueueSms(false);
     }
   };
 
@@ -552,6 +755,7 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
     }
     const ids = customers
       .filter((c) => {
+        if (!normalizeTzSmsPhone(c.phone)) return false;
         if (mode === 'all') return true;
         const snap = customerSnapshots.get(c.id);
         if (mode === 'active') return Boolean(snap?.hasActive);
@@ -562,8 +766,13 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
   };
 
   const handleSendBulkCustomSms = async () => {
-    const selectedCusts = customers.filter((c) => bulkSelectedCustomerIds.has(c.id));
-    if (selectedCusts.length === 0 || !bulkMessageTemplate.trim()) return;
+    const selectedCusts = customers.filter(
+      (c) => bulkSelectedCustomerIds.has(c.id) && Boolean(normalizeTzSmsPhone(c.phone)),
+    );
+    if (selectedCusts.length === 0 || !bulkMessageTemplate.trim()) {
+      setSmsError('Chagua angalau mteja mmoja mwenye namba halali ya Tanzania (+255).');
+      return;
+    }
     setSendingBulkSms(true);
     setBulkResultMsg('');
     setSmsError('');
@@ -582,7 +791,7 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
         };
       });
 
-      const batchRes = await sendBulkSmsViaApi(payloadItems);
+      const batchRes = await sendBulkSmsViaApi(payloadItems, 'manual', undefined, requireLiveOnly);
       for (let i = 0; i < batchRes.results.length; i++) {
         const r = batchRes.results[i];
         if (!r.success) continue;
@@ -603,6 +812,7 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
         }.`,
       );
       setBulkSelectedCustomerIds(new Set());
+      void loadSmsStatus(false);
     } catch (err) {
       setSmsError(err instanceof Error ? err.message : 'Hitilafu ya kutuma SMS kwa kundi.');
     } finally {
@@ -610,8 +820,36 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
     }
   };
 
-  const tomorrowDateStr = formatDateSW(tomorrowISO(todayISO()));
-  const smsSegments = Math.max(1, Math.ceil(messageText.trim().length / 160));
+  const todayDateKey = todayISO();
+  const todayDateStr = formatDateSW(todayDateKey);
+  const tomorrowDateStr = formatDateSW(tomorrowISO(todayDateKey));
+  const reminderBuckets = useMemo(
+    () => getRepaymentReminderBuckets(loans, customers, messageLogs, todayDateKey),
+    [loans, customers, messageLogs, todayDateKey],
+  );
+  const activeQueueItems =
+    reminderQueueTab === 'today'
+      ? reminderBuckets.dueToday
+      : reminderQueueTab === 'tomorrow'
+        ? reminderBuckets.dueTomorrow
+        : reminderBuckets.overdue;
+  const validTzQueueItems = useMemo(
+    () => activeQueueItems.filter((item) => item.hasValidSmsPhone),
+    [activeQueueItems],
+  );
+  const invalidTzQueueCount = activeQueueItems.length - validTzQueueItems.length;
+  const validTzCustomerCount = useMemo(
+    () => customers.filter((c) => Boolean(normalizeTzSmsPhone(c.phone))).length,
+    [customers],
+  );
+  const messageAnalysis = useMemo(() => analyzeSmsText(messageText.trim()), [messageText]);
+  const testMsgAnalysis = useMemo(() => analyzeSmsText(testMessage.trim()), [testMessage]);
+  const bulkMsgAnalysis = useMemo(
+    () => analyzeSmsText(bulkMessageTemplate.trim()),
+    [bulkMessageTemplate],
+  );
+  const detectedTestCarrier = useMemo(() => detectTzNetworkLabel(testPhone), [testPhone]);
+  const visibleDispatchLogs = filteredLogs ?? smsGateway?.recentDispatches ?? [];
 
   return (
     <div className="space-y-6">
@@ -624,11 +862,15 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
             Tuma SMS za kawaida moja kwa moja kupitia API, arifa za Push, Email au WhatsApp kwa wateja
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs">
             <span className="text-slate-500">SMS API: </span>
-            <span className="font-semibold text-emerald-700">
-              {smsGateway?.mode === 'live_api' ? 'Live Gateway' : 'Gateway Tayari (Sandbox)'}
+            <span
+              className={`font-semibold ${
+                smsGateway?.mode === 'live_api' ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
+              {smsGateway?.providerLabel || 'Gateway'} ({smsGateway?.mode === 'live_api' ? 'Live' : 'Sandbox'})
             </span>
             <span className="text-slate-400 mx-1.5">·</span>
             <span className="font-mono-num text-slate-700">
@@ -637,12 +879,12 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => void loadSmsStatus()}
+            onClick={() => void loadSmsStatus(true)}
             disabled={loadingSmsStatus}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingSmsStatus ? 'animate-spin' : ''}`} />
-            <span>Kagua SMS API</span>
+            <span>Kagua SMS API &amp; Salio</span>
           </button>
         </div>
       </div>
@@ -660,135 +902,672 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
         </div>
       )}
 
-      {/* Automatic 24-Hour-Before (1-Day-Before) SMS & Push Reminders Queue */}
+      {/* SMS API Gateway Hub, Balance Telemetry, Auto Rules, Test Dispatch & Delivery Log */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              SMS &amp; Arifa za Kiotomatiki (Masaa 24 Kabla — Kesho {tomorrowDateStr})
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-emerald-700" />
+              <span>Kituo cha SMS API (NextSMS, Beem Africa, Africa&apos;s Talking, Twilio &amp; Custom)</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Wateja {tomorrowReminders.length} wana marejesho kesho · Waliotumiwa SMS Leo:{' '}
-              <span className="font-mono-num font-semibold text-emerald-700">
-                {tomorrowReminders.filter((r) => r.alreadySmsedToday).length} / {tomorrowReminders.length}
-              </span>{' '}
-              · SMS Kiotomatiki:{' '}
-              <span className={`font-semibold ${autoSmsEnabled ? 'text-emerald-700' : 'text-slate-600'}`}>
-                {autoSmsEnabled ? 'Imewashwa' : 'Imezimwa'}
-              </span>{' '}
-              · Push Kiotomatiki:{' '}
-              <span className="font-semibold text-slate-700">
-                {pushPermission === 'granted' && autoPushEnabled
-                  ? 'Imewashwa'
-                  : pushPermission === 'denied'
-                    ? 'Imezuiwa na Kivinjari'
-                    : pushPermission === 'unsupported'
-                      ? 'Kivinjari Hakiungi Mkono'
-                      : 'Haijawashwa'}
-              </span>
+              Fuatilia muunganisho wa SMS Gateway, kagua salio, simamia sheria za SMS za kiotomatiki, na tuma ujumbe wa majaribio.
             </p>
           </div>
-
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onToggleAutoSms(!autoSmsEnabled)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border whitespace-nowrap ${
-                autoSmsEnabled
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              onClick={() => setRequireLiveOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                requireLiveOnly
+                  ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
               }`}
+              title="Ikibonyezwa, SMS haitatumwa kwa Sandbox bali kupitia Live Tanzania SMS Gateway pekee"
             >
-              <Smartphone className="w-3.5 h-3.5" />
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{requireLiveOnly ? 'Hali: Live Pekee' : 'Live + Sandbox'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleVerifySmsConnection()}
+              disabled={verifyingConn}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+            >
+              <Wifi className={`w-3.5 h-3.5 ${verifyingConn ? 'animate-pulse' : ''}`} />
+              <span>{verifyingConn ? 'Inakagua...' : 'Kagua Muunganisho'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowApiDetails((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 whitespace-nowrap"
+            >
+              {showApiDetails ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
               <span>
-                {autoSmsEnabled ? 'SMS Kiotomatiki (24h): Imewashwa' : 'Washa SMS Kiotomatiki (24h)'}
+                {showApiDetails
+                  ? 'Ficha Kumbukumbu & Usanidi'
+                  : `Kumbukumbu & Usanidi wa API (${smsGateway?.recentDispatches?.length ?? 0})`}
               </span>
             </button>
+          </div>
+        </div>
 
-            {pushPermission !== 'granted' && pushPermission !== 'unsupported' && (
+        <div className="p-6 space-y-5">
+          {/* Live Tanzania SMS Gateway Readiness Banner */}
+          {smsGateway && smsGateway.mode === 'live_api' ? (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">
+                    Live Tanzania SMS Gateway Imewashwa ({smsGateway.providerLabel})
+                  </span>{' '}
+                  — Namba zote zinakaguliwa kwa kiwango cha Tanzania (+2556 / +2557: Vodacom, Yas/Tigo, Airtel, Halotel, TTCL) na ujumbe unaenda moja kwa moja kwenye simu za wateja.
+                </div>
+              </div>
+              <span className="font-mono-num font-semibold text-emerald-800">
+                Sender ID: {smsGateway.senderId}
+              </span>
+            </div>
+          ) : smsGateway ? (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 space-y-1.5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold">
+                    Mfumo upo kwenye Sandbox Mode ({smsGateway.providerLabel})
+                  </span>{' '}
+                  — Ili SMS zifike moja kwa moja kwenye simu za wateja wa Tanzania (+255), weka siri za mtoa huduma (mf. NextSMS Tanzania au Beem Africa) kwenye mipangilio ya seva (<strong>Settings → Secrets</strong>):{' '}
+                  <code className="font-mono-num font-semibold bg-white/80 px-1.5 py-0.5 rounded border border-amber-200">
+                    {(smsGateway.missingEnvVars && smsGateway.missingEnvVars.length > 0
+                      ? smsGateway.missingEnvVars
+                      : ['SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_SECRET_VALUE', 'SMS_GATEWAY_SENDER_ID']
+                    ).join(', ')}
+                  </code>
+                  . Bila siri hizi, unaweza pia kutumia kitufe cha <strong>Simu SMS</strong> kwenye kila mteja kutuma moja kwa moja kupitia simu yako.
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {/* Metrics Row */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="text-xs text-slate-500 font-medium">
+                Mtoa Huduma (Provider)
+              </div>
+              <div className="mt-1 text-sm font-bold text-slate-900 truncate">
+                {smsGateway?.providerLabel || 'Inapakia...'}
+              </div>
+              <div className="mt-0.5 text-xs">
+                <span
+                  className={`font-semibold ${
+                    smsGateway?.mode === 'live_api' ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {smsGateway?.mode === 'live_api' ? 'Live Production API' : 'Sandbox Simulation'}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="text-xs text-slate-500 font-medium">
+                Sender ID &amp; Usalama
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono-num text-slate-900">
+                {smsGateway?.senderId || 'MM-MICROFIN'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-600 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>
+                  API Key:{' '}
+                  <strong className={smsGateway?.apiKeyConfigured ? 'text-emerald-700' : 'text-amber-700'}>
+                    {smsGateway?.apiKeyConfigured ? 'Imewekwa' : 'Haijawekwa'}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="text-xs text-slate-500 font-medium">
+                Utumaji wa Leo (API)
+              </div>
+              <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
+                {smsGateway?.totalDispatchedToday ?? 0}{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  · {smsGateway?.totalSegmentsToday ?? 0} sehemu
+                </span>
+              </div>
+              <div className="mt-0.5 text-xs font-mono-num text-slate-500">
+                Mafanikio {smsGateway?.successRatePct ?? 100}% · Kasi {smsGateway?.averageLatencyMs ?? 0}ms
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="text-xs text-slate-500 font-medium">
+                Salio la SMS Gateway
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono-num text-slate-900 truncate">
+                {smsGateway?.balance?.available
+                  ? smsGateway.balance.balanceText
+                  : smsGateway?.mode === 'sandbox_api'
+                    ? 'Sandbox (Bila Kikomo)'
+                    : smsGateway?.balance?.supported
+                      ? smsGateway.balance.error || 'Bofya Kagua Salio'
+                      : 'Angalia Dashibodi ya Provider'}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                {smsGateway?.signatureAlgorithm || 'HMAC-SHA256'} · Retry 3x
+              </div>
+            </div>
+          </div>
+
+          {connDiagnostic && (
+            <div
+              className={`p-3.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                connDiagnostic.connected
+                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              <span>
+                <strong>Ukaguzi wa Muunganisho ({connDiagnostic.providerLabel}):</strong>{' '}
+                {connDiagnostic.message}
+              </span>
+              <span className="font-mono-num text-[11px] opacity-80">
+                Muda wa majibu: {connDiagnostic.latencyMs}ms
+              </span>
+            </div>
+          )}
+
+          {/* Automated Event SMS Triggers Strip */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs">
+              <span className="font-semibold text-slate-900">Vichocheo vya SMS Kiotomatiki:</span>{' '}
+              <span className="text-slate-500">
+                Chagua matukio yatakayotuma SMS moja kwa moja bila kubofya kila mara.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void onRequestPushPermission()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
-              >
-                <BellRing className="w-3.5 h-3.5" />
-                <span>Washa Arifa za Push</span>
-              </button>
-            )}
-
-            {pushPermission === 'granted' && (
-              <button
-                type="button"
-                onClick={() => onToggleAutoPush(!autoPushEnabled)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border whitespace-nowrap ${
-                  autoPushEnabled
+                onClick={() => onToggleAutoSms(!autoSmsEnabled)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                  autoSmsEnabled
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                <Bell className="w-3.5 h-3.5" />
-                <span>{autoPushEnabled ? 'Push Kiotomatiki: Imewashwa' : 'Washa Push Kiotomatiki'}</span>
+                {autoSmsEnabled ? 'Masaa 24 Kabla: Imewashwa' : 'Masaa 24 Kabla: Imezimwa'}
               </button>
+              <button
+                type="button"
+                onClick={() => onToggleAutoReceiptSms(!autoReceiptSmsEnabled)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                  autoReceiptSmsEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {autoReceiptSmsEnabled ? 'Risiti ya Malipo: Imewashwa' : 'Risiti ya Malipo: Imezimwa'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleAutoLoanApprovalSms(!autoLoanApprovalSmsEnabled)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                  autoLoanApprovalSmsEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {autoLoanApprovalSmsEnabled
+                  ? 'Kuidhinisha Mkopo: Imewashwa'
+                  : 'Kuidhinisha Mkopo: Imezimwa'}
+              </button>
+            </div>
+          </div>
+
+          {/* Test SMS Dispatch Bar */}
+          <form
+            onSubmit={(e) => void handleSendTestSms(e)}
+            className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900">
+                Jaribu SMS API (Tuma SMS ya Majaribio)
+              </span>
+              <span className="text-[11px] font-mono-num text-slate-600">
+                {detectedTestCarrier
+                  ? `Mtandao: ${detectedTestCarrier}`
+                  : 'Weka namba ya Tanzania (mf. 0712345678 au 255712345678)'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+              <input
+                type="tel"
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="0712 345 678"
+                className="md:col-span-3 px-3 py-2 text-xs font-mono-num bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <input
+                type="text"
+                value={testMessage}
+                onChange={(e) => setTestMessage(e.target.value)}
+                placeholder="Ujumbe wa majaribio (si lazima — ukiacha wazi ujumbe chaguo-msingi utatumika)"
+                className="md:col-span-6 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={sendingTestSms || !testPhone.trim()}
+                className="md:col-span-3 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingTestSms ? 'Inatuma...' : 'Tuma SMS ya Majaribio'}</span>
+              </button>
+            </div>
+
+            {testMessage.trim() && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                <span className="font-mono-num">
+                  {testMsgAnalysis.charsCount} herufi · {testMsgAnalysis.segmentsCount} SMS (
+                  {testMsgAnalysis.encoding})
+                  {testMsgAnalysis.encoding === 'UCS-2'
+                    ? ' — Herufi maalum hupunguza kikomo hadi herufi 70 kwa SMS'
+                    : ''}
+                </span>
+                {testMsgAnalysis.encoding === 'UCS-2' && (
+                  <button
+                    type="button"
+                    onClick={() => setTestMessage((prev) => normalizeToGsm7(prev))}
+                    className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Safisha Herufi (GSM-7)</span>
+                  </button>
+                )}
+              </div>
             )}
 
-            {tomorrowReminders.length > 0 && (
-              <>
+            {testSmsResult && (
+              <div className="pt-2 border-t border-slate-200 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>Imetumwa ({testSmsResult.providerLabel || smsGateway?.providerLabel}):</strong>{' '}
+                  {testSmsResult.recipientPhone} · {testSmsResult.carrier} · Ref:{' '}
+                  <code className="font-mono-num font-semibold">{testSmsResult.gatewayReference}</code>
+                </span>
+                <span className="font-mono-num text-slate-600">
+                  {testSmsResult.segmentsCount}x {testSmsResult.encoding} · {testSmsResult.latencyMs}ms · Sig:{' '}
+                  {testSmsResult.signatureDigest.slice(0, 12)}…
+                </span>
+              </div>
+            )}
+          </form>
+
+          {/* Collapsible Provider Env Setup & Searchable Dispatch Table */}
+          {showApiDetails && (
+            <div className="space-y-5 pt-2 border-t border-slate-200">
+              {/* Filter & Search Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Kumbukumbu za Utumaji wa SMS API ({visibleDispatchLogs.length})
+                </h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={logSearchQuery}
+                      onChange={(e) => setLogSearchQuery(e.target.value)}
+                      placeholder="Tafuta jina, simu, ref..."
+                      className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg">
+                    {(
+                      [
+                        { id: 'all', label: 'Zote' },
+                        { id: 'accepted', label: 'Imetumwa' },
+                        { id: 'delivered', label: 'Imepokelewa' },
+                        { id: 'failed', label: 'Imeshindwa' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setLogStatusFilter(st.id)}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
+                          logStatusFilter === st.id
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {visibleDispatchLogs.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg">
+                  Hakuna rekodi za SMS zinazolingana na kichujio hiki. Tuma SMS ya majaribio au ukumbusho hapo juu kuona ripoti hapa.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Mpokeaji &amp; Mtandao</th>
+                        <th className="px-3 py-2 font-semibold">Aina</th>
+                        <th className="px-3 py-2 font-semibold">Sehemu &amp; Kasi</th>
+                        <th className="px-3 py-2 font-semibold">Rejea (Gateway Ref)</th>
+                        <th className="px-3 py-2 font-semibold">Hali</th>
+                        <th className="px-3 py-2 font-semibold text-right">Hatua</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleDispatchLogs.slice(0, 20).map((rec) => (
+                        <tr key={rec.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-900">{rec.customerName}</div>
+                            <div className="font-mono-num text-slate-500">
+                              {rec.recipientPhone} · {rec.carrier || '-'}
+                            </div>
+                            {rec.messagePreview && (
+                              <div className="text-[11px] text-slate-500 truncate max-w-[240px]">
+                                {rec.messagePreview}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-slate-700 whitespace-nowrap">
+                            {rec.triggerType === 'test'
+                              ? 'Majaribio'
+                              : rec.triggerType === 'auto_24h'
+                                ? 'Auto 24h'
+                                : rec.triggerType === 'receipt'
+                                  ? 'Risiti'
+                                  : rec.triggerType === 'loan_approved'
+                                    ? 'Mkopo'
+                                    : 'Kawaida'}
+                          </td>
+                          <td className="px-3 py-2 font-mono-num text-slate-700 whitespace-nowrap">
+                            {rec.segmentsCount}x {rec.encoding || 'GSM-7'} · {rec.latencyMs ?? 0}ms
+                          </td>
+                          <td className="px-3 py-2 font-mono-num text-slate-700 whitespace-nowrap">
+                            {rec.gatewayReference}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span
+                              className={`font-semibold ${
+                                rec.status === 'delivered'
+                                  ? 'text-emerald-700'
+                                  : rec.status === 'accepted'
+                                    ? 'text-sky-700'
+                                    : 'text-red-700'
+                              }`}
+                            >
+                              {rec.status === 'delivered'
+                                ? 'Imepokelewa'
+                                : rec.status === 'accepted'
+                                  ? 'Imetumwa'
+                                  : 'Imeshindikana'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap">
+                            {rec.status === 'failed' ? (
+                              <button
+                                type="button"
+                                disabled={retryingDispatchId === rec.id}
+                                onClick={() => void handleRetrySmsDispatch(rec.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>
+                                  {retryingDispatchId === rec.id ? 'Inatuma...' : 'Tuma Tena'}
+                                </span>
+                              </button>
+                            ) : rec.status === 'accepted' && rec.gatewayMode === 'sandbox_api' ? (
+                              <button
+                                type="button"
+                                disabled={webhookTestingRef === rec.gatewayReference}
+                                onClick={() => void handleSimulateDlr(rec.gatewayReference)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Thibitisha DLR</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Imekamilika</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Read-only Server Secrets Reference */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                <div className="text-xs font-semibold text-slate-900">
+                  Watoa Huduma Wanaoungwa Mkono &amp; Siri za Seva (Server Environment Secrets)
+                </div>
+                <p className="text-xs text-slate-600">
+                  Kwa usalama wa API Keys, weka siri hizi kwenye mipangilio ya seva (<strong>Settings → Secrets</strong>) badala ya kivinjari. Kila SMS ikishatumwa, mtoa huduma anaweza kutuma uthibitisho wa kupokelewa (Delivery Receipt) kwenda{' '}
+                  <code className="font-mono-num text-slate-800">/api/sms/webhook</code> kwa kutumia{' '}
+                  <code className="font-mono-num text-slate-800">X-SMS-Signature</code> au{' '}
+                  <code className="font-mono-num text-slate-800">X-Webhook-Token</code>.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {(smsGateway?.supportedProviders || []).map((prov) => (
+                    <div
+                      key={prov.code}
+                      className={`p-3 rounded-lg border text-xs ${
+                        smsGateway?.provider === prov.code
+                          ? 'bg-emerald-50/70 border-emerald-300'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="font-semibold text-slate-900 flex items-center justify-between gap-2">
+                        <span>{prov.label}</span>
+                        {smsGateway?.provider === prov.code && (
+                          <span className="text-[11px] text-emerald-700 font-semibold">Inatumika</span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-[11px] font-mono-num text-slate-600 break-all">
+                        {prov.requiredEnvVars.join(', ')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Unified Live Tanzania Repayment Reminder Queue (Today, Tomorrow 24h & Overdue) */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Foleni ya Ukumbusho wa Marejesho (+255 Tanzania — Leo, Kesho &amp; Waliochelewa)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Leo ({todayDateStr}): <strong className="text-slate-800">{reminderBuckets.dueToday.length}</strong> · Kesho ({tomorrowDateStr}):{' '}
+                <strong className="text-slate-800">{reminderBuckets.dueTomorrow.length}</strong> · Waliochelewa:{' '}
+                <strong className="text-red-700">{reminderBuckets.overdue.length}</strong> · SMS Kiotomatiki (24h):{' '}
+                <span className={`font-semibold ${autoSmsEnabled ? 'text-emerald-700' : 'text-slate-600'}`}>
+                  {autoSmsEnabled ? 'Imewashwa' : 'Imezimwa'}
+                </span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleAutoSms(!autoSmsEnabled)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                  autoSmsEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>
+                  {autoSmsEnabled ? 'SMS Kiotomatiki (24h): Imewashwa' : 'Washa SMS Kiotomatiki (24h)'}
+                </span>
+              </button>
+
+              {pushPermission !== 'granted' && pushPermission !== 'unsupported' && (
                 <button
                   type="button"
-                  disabled={sendingTomorrowSms}
-                  onClick={() => void handleSendTomorrowSmsAll()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+                  onClick={() => void onRequestPushPermission()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  <span>Washa Push</span>
+                </button>
+              )}
+
+              {pushPermission === 'granted' && (
+                <button
+                  type="button"
+                  onClick={() => onToggleAutoPush(!autoPushEnabled)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                    autoPushEnabled
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>{autoPushEnabled ? 'Push: Imewashwa' : 'Washa Push'}</span>
+                </button>
+              )}
+
+              {validTzQueueItems.length > 0 && (
+                <button
+                  type="button"
+                  disabled={sendingQueueSms}
+                  onClick={() => void handleSendQueueSmsAll(activeQueueItems)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
-                    {sendingTomorrowSms
+                    {sendingQueueSms
                       ? 'Inatuma SMS...'
-                      : `Tuma SMS kwa Wote (${tomorrowReminders.length})`}
+                      : `Tuma SMS kwa Wote (${validTzQueueItems.length})`}
                   </span>
                 </button>
+              )}
+
+              {reminderQueueTab === 'tomorrow' && tomorrowReminders.length > 0 && (
                 <button
                   type="button"
                   onClick={() => void onSendAllPushReminders()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
                 >
                   <BellRing className="w-3.5 h-3.5" />
-                  <span>Tuma Push kwa Wote ({tomorrowReminders.length})</span>
+                  <span>Tuma Push ({tomorrowReminders.length})</span>
                 </button>
-              </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setReminderQueueTab('today')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
+                  reminderQueueTab === 'today'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Wanaolipa Leo ({reminderBuckets.dueToday.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setReminderQueueTab('tomorrow')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
+                  reminderQueueTab === 'tomorrow'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Kesho / Masaa 24 ({reminderBuckets.dueTomorrow.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setReminderQueueTab('overdue')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap ${
+                  reminderQueueTab === 'overdue'
+                    ? 'bg-white text-red-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Waliochelewa ({reminderBuckets.overdue.length})
+              </button>
+            </div>
+
+            {activeQueueItems.length > 0 && (
+              <div className="text-xs text-slate-600 font-mono-num">
+                Namba halali (+255):{' '}
+                <strong className="text-emerald-700">{validTzQueueItems.length}</strong> / {activeQueueItems.length}
+                {invalidTzQueueCount > 0 && (
+                  <span className="text-red-700 ml-2">
+                    ({invalidTzQueueCount} hazina namba sahihi ya TZ)
+                  </span>
+                )}
+              </div>
             )}
           </div>
         </div>
 
-        {tomorrowReminders.length === 0 ? (
-          <div className="px-6 py-4 text-xs text-slate-500">
-            Hakuna mteja mwenye tarehe ya rejesho kesho ({tomorrowDateStr}). Kila kunapokuwa na rejesho ndani ya masaa 24 yajayo, mfumo hutuma SMS kiotomatiki kwenda namba ya simu iliyohifadhiwa kwenye wasifu wa mteja.
+        {activeQueueItems.length === 0 ? (
+          <div className="px-6 py-5 text-xs text-slate-500">
+            {reminderQueueTab === 'today'
+              ? `Hakuna mteja mwenye tarehe ya rejesho leo (${todayDateStr}).`
+              : reminderQueueTab === 'tomorrow'
+                ? `Hakuna mteja mwenye tarehe ya rejesho kesho (${tomorrowDateStr}). Kila kunapokuwa na rejesho ndani ya masaa 24 yajayo, mfumo hutuma SMS kiotomatiki kwenda namba ya Tanzania iliyohifadhiwa kwenye wasifu wa mteja.`
+                : 'Hakuna mteja aliyechelewa rejesho kwa sasa.'}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {tomorrowReminders.map((item) => {
-              const msg = buildTomorrowReminderMessage(
-                item.customer.fullName,
-                company.companyName,
-                item.installmentRemaining,
-                item.dueDate,
-                item.totalPaid,
-                item.totalOwed,
-                company.phone,
-              );
+            {activeQueueItems.map((item) => {
+              const rowKey = `${item.category}_${item.loan.id}_${item.periodNumber}`;
+              const isSendingRow = sendingSingleQueueKey === rowKey;
+              const msg = buildQueueReminderText(item);
+              const tzCarrierLabel = detectTzNetworkLabel(item.customer.phone);
+              const nativeSmsHref = item.normalizedTzPhone
+                ? `sms:+${item.normalizedTzPhone}?body=${encodeURIComponent(msg)}`
+                : '#';
+              const matchingTomorrowItem =
+                item.category === 'tomorrow'
+                  ? tomorrowReminders.find(
+                      (r) => r.loan.id === item.loan.id && r.periodNumber === item.periodNumber,
+                    )
+                  : undefined;
               const mailHref = item.customer.email
                 ? buildMailtoHref(
                     item.customer.email,
-                    `Ukumbusho wa Rejesho Kesho (${formatDateSW(item.dueDate)}) - ${company.companyName}`,
+                    `Ukumbusho wa Rejesho (${formatDateSW(item.dueDate)}) - ${company.companyName}`,
                     msg,
                   )
                 : '';
 
               return (
                 <div
-                  key={`${item.loan.id}_${item.periodNumber}`}
-                  className="px-6 py-3 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50"
+                  key={rowKey}
+                  className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50"
                 >
-                  <div className="text-xs space-y-0.5">
+                  <div className="text-xs space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm text-slate-900">
                         {item.customer.fullName}
@@ -800,69 +1579,126 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
                             ? 'text-red-700'
                             : item.alreadySmsedToday
                               ? 'text-emerald-700'
-                              : 'text-amber-700'
+                              : item.category === 'overdue'
+                                ? 'text-red-700'
+                                : 'text-amber-700'
                         }`}
                       >
                         {!item.hasValidSmsPhone
-                          ? 'Namba ya simu si sahihi'
+                          ? 'Namba si ya Tanzania (+255)'
                           : item.alreadySmsedToday
                             ? 'SMS Imetumwa Leo'
-                            : 'Inasubiri SMS (24h)'}
+                            : item.category === 'overdue'
+                              ? `Amechelewa Siku ${item.daysOverdue}`
+                              : item.category === 'today'
+                                ? 'Rejesho la Leo'
+                                : 'Inasubiri SMS (24h)'}
                       </span>
+                      {tzCarrierLabel && (
+                        <span className="font-mono-num text-[11px] px-2 py-0.5 bg-slate-100 text-slate-700 rounded border border-slate-200">
+                          {tzCarrierLabel}
+                        </span>
+                      )}
                     </div>
                     <div className="text-slate-500 font-mono-num">
-                      Simu ya Wasifu: {item.customer.phone}
-                      {item.customer.email ? ` · ${item.customer.email}` : ''} · Awamu #{item.periodNumber} · Rejesho la kesho:{' '}
+                      Simu: {item.customer.phone || 'Haijawekwa'} · Awamu #{item.periodNumber} ({formatDateSW(item.dueDate)}) · Kiasi:{' '}
                       <strong className="text-slate-900">
                         {formatTZS(item.installmentRemaining)}
-                      </strong>
+                      </strong>{' '}
+                      · Salio Lote: <strong className="text-slate-700">{formatTZS(item.totalOwed)}</strong>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={!item.hasValidSmsPhone}
-                      onClick={() => void handleSendTomorrowSmsSingle(item)}
+                      disabled={!item.hasValidSmsPhone || isSendingRow}
+                      onClick={() => void handleSendQueueSmsSingle(item)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-45 whitespace-nowrap"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      <span>{item.alreadySmsedToday ? 'Tuma SMS Tena' : 'Tuma SMS (API)'}</span>
+                      <span>
+                        {isSendingRow
+                          ? 'Inatuma...'
+                          : item.alreadySmsedToday
+                            ? 'Tuma Tena'
+                            : 'Tuma SMS'}
+                      </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => void onSendPushReminder(item)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200 whitespace-nowrap"
-                    >
-                      <Bell className="w-3.5 h-3.5" />
-                      <span>{item.alreadyPushedToday ? 'Tuma Push Tena' : 'Tuma Push'}</span>
-                    </button>
+                    {item.hasValidSmsPhone && (
+                      <a
+                        href={nativeSmsHref}
+                        onClick={() =>
+                          void onLogMessage({
+                            customerId: item.customer.id,
+                            channel: 'sms',
+                            recipientPhone: `+${item.normalizedTzPhone}`,
+                            messageBody: msg,
+                            amountPaidSnapshot: item.totalPaid,
+                            amountOwedSnapshot: item.totalOwed,
+                          }).catch((err) => setSmsError(formatFirestoreErrorForUser(err)))
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>Simu SMS</span>
+                      </a>
+                    )}
+
+                    {matchingTomorrowItem && (
+                      <button
+                        type="button"
+                        onClick={() => void onSendPushReminder(matchingTomorrowItem)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200 whitespace-nowrap"
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                        <span>{matchingTomorrowItem.alreadyPushedToday ? 'Push Tena' : 'Push'}</span>
+                      </button>
+                    )}
 
                     {item.customer.email ? (
                       <a
                         href={mailHref}
-                        onClick={() =>
-                          void onLogEmailReminder(item).catch((err) =>
-                            setSmsError(formatFirestoreErrorForUser(err)),
-                          )
-                        }
+                        onClick={() => {
+                          if (matchingTomorrowItem) {
+                            void onLogEmailReminder(matchingTomorrowItem).catch((err) =>
+                              setSmsError(formatFirestoreErrorForUser(err)),
+                            );
+                          } else {
+                            void onLogMessage({
+                              customerId: item.customer.id,
+                              channel: 'email',
+                              recipientPhone: item.customer.email || item.customer.phone,
+                              messageBody: msg,
+                              amountPaidSnapshot: item.totalPaid,
+                              amountOwedSnapshot: item.totalOwed,
+                            }).catch((err) => setSmsError(formatFirestoreErrorForUser(err)));
+                          }
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-md hover:bg-blue-800 whitespace-nowrap"
                       >
                         <Mail className="w-3.5 h-3.5" />
-                        <span>{item.alreadyEmailedToday ? 'Email Tena' : 'Tuma Email'}</span>
+                        <span>Email</span>
                       </a>
                     ) : null}
 
                     <button
                       type="button"
                       onClick={() => {
+                        setRecipientMode('customer');
                         setSelectedId(item.customer.id);
-                        setTemplateKind('tomorrow');
+                        setTemplateKind(
+                          item.category === 'tomorrow'
+                            ? 'tomorrow'
+                            : item.category === 'overdue'
+                              ? 'overdue'
+                              : 'reminder',
+                        );
                       }}
                       className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 bg-emerald-50 rounded-md hover:bg-emerald-100 whitespace-nowrap"
                     >
-                      Andaa Ujumbe
+                      Hariri Ujumbe
                     </button>
                   </div>
                 </div>
@@ -1062,9 +1898,16 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
             {activeRecipient && (
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                 <div>
-                  <div className="text-slate-500">Namba ya Simu</div>
+                  <div className="text-slate-500">Namba ya Simu (TZ)</div>
                   <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
                     {activeRecipient.phone}
+                  </div>
+                  <div
+                    className={`text-[11px] mt-0.5 font-medium ${
+                      activeRecipientCarrier ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {activeRecipientCarrier || 'Namba si ya Tanzania (+2556 / +2557)'}
                   </div>
                 </div>
                 <div>
@@ -1131,13 +1974,26 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
             )}
 
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label className="block text-xs font-medium text-slate-700">
                   Maudhui ya Ujumbe (Unaweza Kuhariri Kabla ya Kutuma)
                 </label>
-                <span className="text-xs font-mono-num text-slate-500">
-                  {messageText.trim().length} herufi · SMS {smsSegments}
-                </span>
+                <div className="flex items-center gap-3 text-xs font-mono-num text-slate-500">
+                  <span>
+                    {messageAnalysis.charsCount} herufi · SMS {messageAnalysis.segmentsCount} (
+                    {messageAnalysis.encoding})
+                  </span>
+                  {messageAnalysis.encoding === 'UCS-2' && (
+                    <button
+                      type="button"
+                      onClick={() => setMessageText((prev) => normalizeToGsm7(prev))}
+                      className="inline-flex items-center gap-1 text-emerald-700 font-sans font-semibold hover:underline"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Safisha Herufi (GSM-7)</span>
+                    </button>
+                  )}
+                </div>
               </div>
               <textarea
                 rows={5}
@@ -1270,8 +2126,11 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
                 <span>Tuma Meseji za Kawaida kwa Wateja Wengi (Bulk SMS API)</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Chagua wateja kisha tuma SMS moja kwa moja kwa wote kwa wakati mmoja. Tumia{' '}
-                <code className="font-mono-num text-slate-700">{'{JINA}'}</code> na{' '}
+                Wateja wenye namba halali za Tanzania (+255):{' '}
+                <strong className="text-slate-800">
+                  {validTzCustomerCount} / {customers.length}
+                </strong>{' '}
+                · Tumia <code className="font-mono-num text-slate-700">{'{JINA}'}</code> na{' '}
                 <code className="font-mono-num text-slate-700">{'{SALIO}'}</code> kubinafsisha ujumbe.
               </p>
             </div>
@@ -1281,7 +2140,7 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
                 onClick={() => selectBulkGroup('all')}
                 className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
               >
-                Chagua Wote ({customers.length})
+                Chagua Wote (+255: {validTzCustomerCount})
               </button>
               <button
                 type="button"
@@ -1315,9 +2174,26 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
 
           <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-3">
-              <label className="block text-xs font-medium text-slate-700">
-                Ujumbe wa Kawaida kwa Waliochaguliwa ({bulkSelectedCustomerIds.size} wateja)
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Ujumbe wa Kawaida kwa Waliochaguliwa ({bulkSelectedCustomerIds.size} wateja)
+                </label>
+                <div className="flex items-center gap-2 text-[11px] font-mono-num text-slate-500">
+                  <span>
+                    {bulkMsgAnalysis.charsCount} herufi · {bulkMsgAnalysis.segmentsCount}x{' '}
+                    {bulkMsgAnalysis.encoding}
+                  </span>
+                  {bulkMsgAnalysis.encoding === 'UCS-2' && (
+                    <button
+                      type="button"
+                      onClick={() => setBulkMessageTemplate((prev) => normalizeToGsm7(prev))}
+                      className="text-emerald-700 font-sans font-semibold hover:underline"
+                    >
+                      Safisha (GSM-7)
+                    </button>
+                  )}
+                </div>
+              </div>
               <textarea
                 rows={4}
                 value={bulkMessageTemplate}
@@ -1343,21 +2219,37 @@ export const MessagingView: React.FC<MessagingViewProps> = ({
               {customers.map((c) => {
                 const snap = customerSnapshots.get(c.id) || { paid: 0, owed: 0, hasActive: false, hasOverdue: false };
                 const checked = bulkSelectedCustomerIds.has(c.id);
+                const tzCarrier = detectTzNetworkLabel(c.phone);
+                const hasValidTz = Boolean(tzCarrier);
                 return (
                   <label
                     key={c.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50 cursor-pointer text-xs"
+                    className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs ${
+                      hasValidTz ? 'hover:bg-slate-50 cursor-pointer' : 'bg-red-50/40 opacity-75 cursor-not-allowed'
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <input
                         type="checkbox"
-                        checked={checked}
+                        disabled={!hasValidTz}
+                        checked={checked && hasValidTz}
                         onChange={() => toggleBulkCustomer(c.id)}
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600 disabled:opacity-40"
                       />
                       <div className="min-w-0">
                         <div className="font-semibold text-slate-900 truncate">{c.fullName}</div>
-                        <div className="font-mono-num text-slate-500">{c.phone}</div>
+                        <div className="font-mono-num text-slate-500 flex flex-wrap items-center gap-1.5">
+                          <span>{c.phone}</span>
+                          <span
+                            className={`text-[10px] font-sans font-semibold px-1.5 py-0.5 rounded ${
+                              hasValidTz
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-red-100 text-red-700'
+                            }`}
+                          >
+                            {tzCarrier || 'Si namba ya TZ'}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     <div className="text-right shrink-0">

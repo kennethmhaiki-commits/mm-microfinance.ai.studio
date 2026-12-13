@@ -1,11 +1,24 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import { desc, eq } from 'drizzle-orm';
+import firebaseAppletConfig from './firebase-applet-config.json' with { type: 'json' };
+import { db as sqlDb } from './src/db/index.ts';
+import { staffAccounts as staffAccountsTable } from './src/db/schema.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { getOrCreateUser } from './src/db/users.ts';
+import {
+  deleteRepaymentFromSql,
+  getUserSnapshotFromSql,
+  syncUserSnapshotToSql,
+  type SqlSnapshotPayload,
+} from './src/db/repository.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -592,6 +605,67 @@ function persistAuthStore(store: PersistedAuthStore): void {
 
 const authStore: PersistedAuthStore = loadAuthStore();
 
+async function hydrateStaffRecordsFromSql(filterUsernameLower?: string): Promise<void> {
+  if (!(process.env.SQL_HOST || '').trim()) return;
+  try {
+    const rows = filterUsernameLower
+      ? await sqlDb
+          .select()
+          .from(staffAccountsTable)
+          .where(eq(staffAccountsTable.usernameLower, filterUsernameLower.toLowerCase()))
+          .limit(5)
+      : await sqlDb
+          .select()
+          .from(staffAccountsTable)
+          .orderBy(desc(staffAccountsTable.updatedAt))
+          .limit(500);
+
+    if (!rows || rows.length === 0) return;
+
+    let changed = false;
+    const byId = new Map<string, ServerStaffRecord>(
+      authStore.staffRecords.map((item) => [item.id, item]),
+    );
+
+    for (const row of rows) {
+      if (!row?.id || !row?.username || !isValidScryptFormat(row.passwordHash)) continue;
+      const mapped: ServerStaffRecord = {
+        id: row.id.slice(0, 128),
+        fullName: String(row.fullName || 'Mfanyakazi').slice(0, 120),
+        roleTitle: String(row.roleTitle || 'Afisa').slice(0, 80),
+        username: String(row.username).slice(0, 60),
+        usernameLower: String(row.usernameLower || row.username).toLowerCase().slice(0, 60),
+        passwordHash: row.passwordHash,
+        accountStatus: row.accountStatus === 'locked' ? 'locked' : 'active',
+        lockReason: String(row.lockReason || '').slice(0, 200),
+        permissions: sanitizePermissionList(row.permissions),
+        lastLoginAt: String(row.lastLoginAt || '').slice(0, 40),
+      };
+      byId.set(mapped.id, mapped);
+      changed = true;
+    }
+
+    if (changed) {
+      authStore.staffRecords = Array.from(byId.values());
+      persistAuthStore(authStore);
+    }
+  } catch {
+    // Non-fatal if Cloud SQL is unavailable or schema is not yet initialized
+  }
+}
+
+async function updateStaffLastLoginInSql(staffId: string, lastLoginAt: string): Promise<void> {
+  if (!(process.env.SQL_HOST || '').trim()) return;
+  try {
+    await sqlDb
+      .update(staffAccountsTable)
+      .set({ lastLoginAt, updatedAt: new Date() })
+      .where(eq(staffAccountsTable.id, staffId));
+  } catch {
+    // Non-fatal
+  }
+}
+
 function getEnvAdminConfig(): { configured: boolean; username: string; password: string } {
   const password = (process.env.ADMIN_PASSWORD || '').trim();
   const username = (process.env.ADMIN_USERNAME || 'Kennymhaiki').trim() || 'Kennymhaiki';
@@ -754,9 +828,154 @@ function requireAuthAndPermission(
 }
 
 async function startServer() {
+  await hydrateStaffRecordsFromSql();
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '2mb' }));
+
+  const CANONICAL_DOMAIN = (process.env.CUSTOM_DOMAIN || 'www.mm-microfinance.co.tz')
+    .trim()
+    .toLowerCase();
+  const APEX_DOMAIN = CANONICAL_DOMAIN.startsWith('www.')
+    ? CANONICAL_DOMAIN.slice(4)
+    : CANONICAL_DOMAIN;
+  const CLOUD_RUN_REGION = (process.env.CLOUD_RUN_REGION || 'europe-west1').trim();
+  const CLOUD_RUN_SERVICE_ID = 'mm-microfinance-web';
+
+  const ALLOWED_ORIGINS = new Set<string>([
+    `https://${CANONICAL_DOMAIN}`,
+    `https://${APEX_DOMAIN}`,
+    `https://${firebaseAppletConfig.projectId}.web.app`,
+    `https://${firebaseAppletConfig.projectId}.firebaseapp.com`,
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
+  if (process.env.APP_URL) {
+    ALLOWED_ORIGINS.add(process.env.APP_URL.trim().replace(/\/+$/, ''));
+  }
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Vary', 'Origin');
+
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    if (
+      process.env.NODE_ENV === 'production' &&
+      req.method === 'GET' &&
+      !req.path.startsWith('/api/') &&
+      req.hostname &&
+      req.hostname.toLowerCase() === APEX_DOMAIN &&
+      CANONICAL_DOMAIN !== APEX_DOMAIN
+    ) {
+      res.redirect(301, `https://${CANONICAL_DOMAIN}${req.originalUrl}`);
+      return;
+    }
+
+    next();
+  });
+
+  // =========================================================================
+  // Cloud SQL (PostgreSQL + Drizzle) Protected Endpoints (Firebase Auth)
+  // =========================================================================
+  app.get('/api/sql/me', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ ok: false, error: 'Unauthorized' });
+        return;
+      }
+      const user = await getOrCreateUser(
+        uid,
+        req.user?.email || '',
+        typeof req.user?.name === 'string' ? req.user.name : '',
+      );
+      res.json({ ok: true, user });
+    } catch (error) {
+      console.error('Failed to initialize Cloud SQL user:', error);
+      res.status(500).json({ ok: false, error: 'Failed to load user profile.' });
+    }
+  });
+
+  app.get('/api/sql/snapshot', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ ok: false, error: 'Unauthorized' });
+        return;
+      }
+      const user = await getOrCreateUser(
+        uid,
+        req.user?.email || '',
+        typeof req.user?.name === 'string' ? req.user.name : '',
+      );
+      const snapshot = await getUserSnapshotFromSql(user.id);
+      res.json({ ok: true, snapshot });
+    } catch (error) {
+      console.error('Failed to fetch Cloud SQL snapshot:', error);
+      res.status(500).json({ ok: false, error: 'Failed to load database records.' });
+    }
+  });
+
+  app.post('/api/sql/sync', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const uid = req.user?.uid;
+      if (!uid) {
+        res.status(401).json({ ok: false, error: 'Unauthorized' });
+        return;
+      }
+      const user = await getOrCreateUser(
+        uid,
+        req.user?.email || '',
+        typeof req.user?.name === 'string' ? req.user.name : '',
+      );
+      const body = (req.body || {}) as SqlSnapshotPayload;
+      const result = await syncUserSnapshotToSql(user.id, body);
+      res.json({ ok: true, syncedCount: result.syncedCount });
+    } catch (error) {
+      console.error('Failed to sync Cloud SQL snapshot:', error);
+      res.status(500).json({ ok: false, error: 'Failed to synchronize database records.' });
+    }
+  });
+
+  app.delete(
+    '/api/sql/repayments/:repaymentId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const uid = req.user?.uid;
+        if (!uid) {
+          res.status(401).json({ ok: false, error: 'Unauthorized' });
+          return;
+        }
+        const repaymentId = String(req.params.repaymentId || '').trim();
+        if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(repaymentId)) {
+          res.status(400).json({ ok: false, error: 'Kitambulisho cha rejesho si sahihi.' });
+          return;
+        }
+        const user = await getOrCreateUser(
+          uid,
+          req.user?.email || '',
+          typeof req.user?.name === 'string' ? req.user.name : '',
+        );
+        const result = await deleteRepaymentFromSql(user.id, repaymentId);
+        res.json({ ok: true, deleted: result.deleted });
+      } catch (error) {
+        console.error('Failed to delete repayment from Cloud SQL:', error);
+        res.status(500).json({ ok: false, error: 'Failed to delete repayment from database.' });
+      }
+    },
+  );
 
   // =========================================================================
   // Auth & Staff Management Endpoints
@@ -825,7 +1044,7 @@ async function startServer() {
     res.json({ ok: true, token, session });
   });
 
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
     const body = (req.body || {}) as { username?: unknown; password?: unknown };
     const rawUser = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
@@ -872,8 +1091,12 @@ async function startServer() {
       }
     }
 
-    // 3. Registered staff accounts
-    const staff = authStore.staffRecords.find((s) => s.usernameLower === lowerUser);
+    // 3. Registered staff accounts (hydrate from Cloud SQL on miss across Cloud Run cold starts)
+    let staff = authStore.staffRecords.find((s) => s.usernameLower === lowerUser);
+    if (!staff) {
+      await hydrateStaffRecordsFromSql(lowerUser);
+      staff = authStore.staffRecords.find((s) => s.usernameLower === lowerUser);
+    }
     if (staff) {
       if (!verifyPasswordScrypt(password, staff.passwordHash)) {
         res.status(401).json({
@@ -895,6 +1118,7 @@ async function startServer() {
 
       staff.lastLoginAt = new Date().toISOString();
       persistAuthStore(authStore);
+      void updateStaffLastLoginInSql(staff.id, staff.lastLoginAt);
 
       const session: SessionPayload = {
         actorType: 'staff',
@@ -914,10 +1138,22 @@ async function startServer() {
     });
   });
 
-  app.get('/api/auth/me', (req: Request, res: Response) => {
-    const session = requireAuthAndPermission(req, res);
-    if (!session) return;
-    res.json({ ok: true, session });
+  app.get('/api/auth/me', async (req: Request, res: Response) => {
+    let check = verifyBearerToken(req);
+    if (!check.valid && check.status === 403) {
+      await hydrateStaffRecordsFromSql();
+      check = verifyBearerToken(req);
+    }
+    if (!check.valid) {
+      res.status(check.status).json({
+        ok: false,
+        success: false,
+        locked: Boolean(check.locked),
+        error: check.error,
+      });
+      return;
+    }
+    res.json({ ok: true, session: check.session });
   });
 
   app.post('/api/staff/hash-password', (req: Request, res: Response) => {
@@ -1173,44 +1409,272 @@ async function startServer() {
   });
 
   // =========================================================================
-  // Regular SMS Gateway API (/api/sms/status, /api/sms/send, /api/sms/send-bulk)
+  // Multi-Provider SMS Gateway API (NextSMS, Beem Africa, Africa's Talking, Twilio, Custom)
   // =========================================================================
+  type SmsProviderCode = 'nextsms' | 'beem' | 'africastalking' | 'twilio' | 'custom';
+  type SmsTriggerType = 'manual' | 'auto_24h' | 'receipt' | 'loan_approved' | 'test';
+
+  interface SmsProviderMeta {
+    code: SmsProviderCode;
+    label: string;
+    defaultEndpoint: string;
+    requiredEnvVars: string[];
+  }
+
+  const SMS_PROVIDERS: Record<SmsProviderCode, SmsProviderMeta> = {
+    nextsms: {
+      code: 'nextsms',
+      label: 'NextSMS Tanzania API',
+      defaultEndpoint: 'https://messaging-service.co.tz/api/sms/v1/text/single',
+      requiredEnvVars: ['SMS_PROVIDER=nextsms', 'SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_SECRET_VALUE', 'SMS_GATEWAY_SENDER_ID'],
+    },
+    beem: {
+      code: 'beem',
+      label: 'Beem Africa SMS API',
+      defaultEndpoint: 'https://apisms.beem.africa/v1/send',
+      requiredEnvVars: ['SMS_PROVIDER=beem', 'SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_SECRET_VALUE', 'SMS_GATEWAY_SENDER_ID'],
+    },
+    africastalking: {
+      code: 'africastalking',
+      label: "Africa's Talking SMS API",
+      defaultEndpoint: 'https://api.africastalking.com/version1/messaging',
+      requiredEnvVars: ['SMS_PROVIDER=africastalking', 'SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_USERNAME', 'SMS_GATEWAY_SENDER_ID'],
+    },
+    twilio: {
+      code: 'twilio',
+      label: 'Twilio Programmable SMS API',
+      defaultEndpoint: 'https://api.twilio.com/2010-04-01/Accounts/{AccountSid}/Messages.json',
+      requiredEnvVars: ['SMS_PROVIDER=twilio', 'SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_SECRET_VALUE', 'SMS_GATEWAY_SENDER_ID'],
+    },
+    custom: {
+      code: 'custom',
+      label: 'Custom HTTPS SMS Gateway (HMAC-SHA256)',
+      defaultEndpoint: 'https://your-sms-gateway.example/v1/send',
+      requiredEnvVars: ['SMS_PROVIDER=custom', 'SMS_GATEWAY_API_URL', 'SMS_GATEWAY_API_KEY', 'SMS_GATEWAY_SECRET_VALUE', 'SMS_GATEWAY_SENDER_ID'],
+    },
+  };
+
+  interface SmsDispatchLogEntry {
+    id: string;
+    customerId: string;
+    customerName: string;
+    recipientPhone: string;
+    carrier: string;
+    senderId: string;
+    encoding: 'GSM-7' | 'UCS-2';
+    charsCount: number;
+    segmentsCount: number;
+    latencyMs: number;
+    retryCount: number;
+    gatewayReference: string;
+    gatewayMode: 'live_api' | 'sandbox_api';
+    provider: SmsProviderCode;
+    providerLabel: string;
+    status: 'accepted' | 'delivered' | 'failed';
+    triggerType: SmsTriggerType;
+    sentAt: string;
+    deliveredAt?: string;
+    messagePreview: string;
+    fullMessage: string;
+    statusMessage: string;
+  }
+
   const SANDBOX_SMS_SECRET = crypto.randomBytes(32).toString('hex');
   const smsTelemetry = {
     dateKey: new Date().toISOString().slice(0, 10),
     totalDispatchedToday: 0,
+    totalFailedToday: 0,
+    totalSegmentsToday: 0,
     lastAutoRunAt: null as string | null,
     lastAutoSentCount: 0,
+    recentDispatches: [] as SmsDispatchLogEntry[],
   };
 
-  function recordSmsDispatch(sentCount: number, triggerType: 'manual' | 'auto_24h') {
+  function rollSmsTelemetryDayIfNeeded() {
     const todayKey = new Date().toISOString().slice(0, 10);
     if (smsTelemetry.dateKey !== todayKey) {
       smsTelemetry.dateKey = todayKey;
       smsTelemetry.totalDispatchedToday = 0;
-    }
-    smsTelemetry.totalDispatchedToday += sentCount;
-    if (triggerType === 'auto_24h') {
-      smsTelemetry.lastAutoRunAt = new Date().toISOString();
-      smsTelemetry.lastAutoSentCount = sentCount;
+      smsTelemetry.totalFailedToday = 0;
+      smsTelemetry.totalSegmentsToday = 0;
     }
   }
 
+  function recordSmsDispatchEntry(entry: SmsDispatchLogEntry) {
+    rollSmsTelemetryDayIfNeeded();
+    if (entry.status === 'failed') {
+      smsTelemetry.totalFailedToday += 1;
+    } else {
+      smsTelemetry.totalDispatchedToday += 1;
+      smsTelemetry.totalSegmentsToday += entry.segmentsCount;
+      if (entry.triggerType === 'auto_24h') {
+        smsTelemetry.lastAutoRunAt = new Date().toISOString();
+        smsTelemetry.lastAutoSentCount += 1;
+      }
+    }
+    smsTelemetry.recentDispatches.unshift(entry);
+    if (smsTelemetry.recentDispatches.length > 150) {
+      smsTelemetry.recentDispatches.length = 150;
+    }
+  }
+
+  function computeSmsSummaryMetrics() {
+    rollSmsTelemetryDayIfNeeded();
+    const totalAttemptsToday = smsTelemetry.totalDispatchedToday + smsTelemetry.totalFailedToday;
+    const successRatePct =
+      totalAttemptsToday > 0
+        ? Math.round((smsTelemetry.totalDispatchedToday / totalAttemptsToday) * 100)
+        : 100;
+    const latencySamples = smsTelemetry.recentDispatches
+      .slice(0, 30)
+      .map((d) => d.latencyMs)
+      .filter((ms) => Number.isFinite(ms) && ms > 0);
+    const averageLatencyMs =
+      latencySamples.length > 0
+        ? Math.round(latencySamples.reduce((sum, v) => sum + v, 0) / latencySamples.length)
+        : 0;
+    return {
+      totalDispatchedToday: smsTelemetry.totalDispatchedToday,
+      totalFailedToday: smsTelemetry.totalFailedToday,
+      totalSegmentsToday: smsTelemetry.totalSegmentsToday,
+      successRatePct,
+      averageLatencyMs,
+    };
+  }
+
+  const GSM7_BASIC_SET = new Set(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1bÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
+  );
+  const GSM7_EXTENDED_SET = new Set('^{}\\[~]|€');
+
+  function analyzeSmsEncodingServer(text: string): {
+    encoding: 'GSM-7' | 'UCS-2';
+    charsCount: number;
+    segmentsCount: number;
+    charsPerSegment: number;
+  } {
+    let isGsm7 = true;
+    let gsmUnits = 0;
+    for (const ch of text) {
+      if (GSM7_BASIC_SET.has(ch)) {
+        gsmUnits += 1;
+      } else if (GSM7_EXTENDED_SET.has(ch)) {
+        gsmUnits += 2;
+      } else {
+        isGsm7 = false;
+        break;
+      }
+    }
+    if (isGsm7) {
+      const charsPerSegment = gsmUnits <= 160 ? 160 : 153;
+      const segmentsCount = Math.max(1, Math.ceil(gsmUnits / charsPerSegment));
+      return { encoding: 'GSM-7', charsCount: text.length, segmentsCount, charsPerSegment };
+    }
+    const len = Array.from(text).length;
+    const charsPerSegment = len <= 70 ? 70 : 67;
+    const segmentsCount = Math.max(1, Math.ceil(len / charsPerSegment));
+    return { encoding: 'UCS-2', charsCount: len, segmentsCount, charsPerSegment };
+  }
+
+  function resolveSmsProviderCode(explicitRaw: string, customUrl: string): SmsProviderCode {
+    const cleaned = explicitRaw.trim().toLowerCase();
+    if (cleaned === 'nextsms' || cleaned === 'beem' || cleaned === 'africastalking' || cleaned === 'twilio' || cleaned === 'custom') {
+      return cleaned;
+    }
+    const lowerUrl = customUrl.toLowerCase();
+    if (lowerUrl.includes('messaging-service.co.tz') || lowerUrl.includes('nextsms')) return 'nextsms';
+    if (lowerUrl.includes('beem.africa')) return 'beem';
+    if (lowerUrl.includes('africastalking.com')) return 'africastalking';
+    if (lowerUrl.includes('twilio.com')) return 'twilio';
+    if (customUrl) return 'custom';
+    return 'nextsms';
+  }
+
+  function sanitizeSenderId(raw: unknown, fallback: string): string {
+    if (typeof raw !== 'string') return fallback;
+    const trimmed = raw.trim();
+    if (!trimmed || /https?:\/\/|\/|\.co\.|\.com|\.tz/i.test(trimmed)) {
+      return fallback;
+    }
+    const cleaned = trimmed.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 11);
+    return cleaned.length >= 3 ? cleaned : fallback;
+  }
+
   function getSmsGatewayConfig() {
-    const url = (process.env.SMS_GATEWAY_API_URL || '').trim();
+    const customUrl = (process.env.SMS_GATEWAY_API_URL || '').trim();
     const apiKey = (process.env.SMS_GATEWAY_API_KEY || '').trim();
     const secretValue = (process.env.SMS_GATEWAY_SECRET_VALUE || '').trim();
-    const senderId =
-      (process.env.SMS_GATEWAY_SENDER_ID || 'MM-MICROFIN').trim().slice(0, 15) || 'MM-MICROFIN';
-    const liveConfigured = Boolean(url && apiKey && isAllowedExternalHttpsUrl(url));
+    const username = (process.env.SMS_GATEWAY_USERNAME || '').trim();
+    const rawSenderId = (process.env.SMS_GATEWAY_SENDER_ID || '').trim();
+    const senderId = sanitizeSenderId(rawSenderId, 'MM-MICROFIN');
+    const validCustomUrl = customUrl && isAllowedExternalHttpsUrl(customUrl) ? customUrl : '';
+    const provider = resolveSmsProviderCode(process.env.SMS_PROVIDER || '', validCustomUrl);
+    const meta = SMS_PROVIDERS[provider];
+
+    let resolvedUrl = validCustomUrl;
+    if (!resolvedUrl && provider !== 'custom') {
+      if (provider === 'nextsms') {
+        resolvedUrl = meta.defaultEndpoint;
+      } else if (provider === 'beem') {
+        resolvedUrl = meta.defaultEndpoint;
+      } else if (provider === 'africastalking') {
+        resolvedUrl =
+          username.toLowerCase() === 'sandbox'
+            ? 'https://api.sandbox.africastalking.com/version1/messaging'
+            : meta.defaultEndpoint;
+      } else if (provider === 'twilio' && apiKey) {
+        resolvedUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(apiKey)}/Messages.json`;
+      }
+    }
+
+    const validHttpsUrl = Boolean(resolvedUrl && isAllowedExternalHttpsUrl(resolvedUrl));
+    let liveConfigured = false;
+    if (validHttpsUrl) {
+      if (provider === 'beem' || provider === 'twilio') {
+        liveConfigured = Boolean(apiKey && secretValue);
+      } else if (provider === 'africastalking') {
+        liveConfigured = Boolean(apiKey && username);
+      } else if (provider === 'nextsms') {
+        liveConfigured = Boolean(apiKey || (username && secretValue));
+      } else {
+        liveConfigured = Boolean(apiKey);
+      }
+    }
+
+    const missingEnvVars: string[] = [];
+    if (!liveConfigured) {
+      if (provider === 'nextsms') {
+        if (!apiKey && !username) missingEnvVars.push('SMS_GATEWAY_API_KEY');
+        if (!secretValue && (!apiKey || username)) missingEnvVars.push('SMS_GATEWAY_SECRET_VALUE');
+      } else if (provider === 'beem' || provider === 'twilio') {
+        if (!apiKey) missingEnvVars.push('SMS_GATEWAY_API_KEY');
+        if (!secretValue) missingEnvVars.push('SMS_GATEWAY_SECRET_VALUE');
+      } else if (provider === 'africastalking') {
+        if (!apiKey) missingEnvVars.push('SMS_GATEWAY_API_KEY');
+        if (!username) missingEnvVars.push('SMS_GATEWAY_USERNAME');
+      } else {
+        if (!validHttpsUrl) missingEnvVars.push('SMS_GATEWAY_API_URL');
+        if (!apiKey) missingEnvVars.push('SMS_GATEWAY_API_KEY');
+      }
+      if (!rawSenderId) {
+        missingEnvVars.push('SMS_GATEWAY_SENDER_ID');
+      }
+    }
+
     return {
-      url,
+      provider,
+      providerLabel: meta.label,
+      url: resolvedUrl,
+      validHttpsUrl,
       apiKey,
       secretValue,
+      username,
       senderId,
-      apiKeyConfigured: Boolean(apiKey),
+      rawSenderIdConfigured: Boolean(rawSenderId),
+      apiKeyConfigured: Boolean(apiKey || username),
       secretConfigured: Boolean(secretValue),
       liveConfigured,
+      missingEnvVars,
       signingKey: secretValue || SANDBOX_SMS_SECRET,
     };
   }
@@ -1218,22 +1682,153 @@ async function startServer() {
   function normalizeSmsPhone(raw: unknown): string {
     if (typeof raw !== 'string') return '';
     const digits = raw.replace(/\D/g, '');
-    if (digits.startsWith('00255') && digits.length >= 14) {
+    if (digits.startsWith('002550') && digits.length === 15 && (digits[6] === '6' || digits[6] === '7')) {
+      return `255${digits.slice(6)}`;
+    }
+    if (digits.startsWith('00255') && digits.length === 14 && (digits[5] === '6' || digits[5] === '7')) {
       return digits.slice(2);
     }
-    if (digits.startsWith('2550') && digits.length >= 13) {
+    if (digits.startsWith('2550') && digits.length === 13 && (digits[4] === '6' || digits[4] === '7')) {
       return `255${digits.slice(4)}`;
     }
-    if (digits.length === 10 && digits.startsWith('0')) {
+    if (digits.length === 10 && digits.startsWith('0') && (digits[1] === '6' || digits[1] === '7')) {
       return `255${digits.slice(1)}`;
     }
     if (digits.length === 9 && (digits.startsWith('7') || digits.startsWith('6'))) {
       return `255${digits}`;
     }
-    if (digits.length >= 10 && digits.length <= 15) {
+    if (/^255[67]\d{8}$/.test(digits)) {
       return digits;
     }
     return '';
+  }
+
+  function detectTzCarrier(normalizedPhone: string): string {
+    if (!/^255[67]\d{8}$/.test(normalizedPhone)) {
+      return 'Nje ya Tanzania';
+    }
+    const prefix2 = normalizedPhone.slice(3, 5);
+    if (['74', '75', '76', '79'].includes(prefix2)) return 'Vodacom';
+    if (['65', '67', '71', '77'].includes(prefix2)) return 'Yas (Tigo / Zantel)';
+    if (['68', '69', '78'].includes(prefix2)) return 'Airtel';
+    if (['61', '62'].includes(prefix2)) return 'Halotel';
+    if (prefix2 === '73') return 'TTCL';
+    if (prefix2 === '66') return 'Smile';
+    return 'Tanzania Mobile';
+  }
+
+  function buildNextSmsAuthHeader(cfg: ReturnType<typeof getSmsGatewayConfig>): string {
+    if (cfg.username && cfg.secretValue) {
+      return `Basic ${Buffer.from(`${cfg.username}:${cfg.secretValue}`).toString('base64')}`;
+    }
+    if (cfg.apiKey && cfg.secretValue) {
+      return `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.secretValue}`).toString('base64')}`;
+    }
+    return `Bearer ${cfg.apiKey}`;
+  }
+
+  async function fetchLiveSmsBalance(): Promise<{
+    supported: boolean;
+    available: boolean;
+    balanceText?: string;
+    latencyMs?: number;
+    error?: string;
+  }> {
+    const cfg = getSmsGatewayConfig();
+    if (!cfg.liveConfigured) {
+      return { supported: false, available: false };
+    }
+    const startedAt = Date.now();
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      if (cfg.provider === 'nextsms') {
+        const res = await fetch('https://messaging-service.co.tz/api/sms/v1/balance', {
+          headers: { Authorization: buildNextSmsAuthHeader(cfg), Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        const latencyMs = Date.now() - startedAt;
+        const json = (await res.json().catch(() => ({}))) as { sms_balance?: unknown; balance?: unknown };
+        if (!res.ok) return { supported: true, available: false, latencyMs, error: `HTTP ${res.status}` };
+        const val = json.sms_balance ?? json.balance;
+        return {
+          supported: true,
+          available: val !== undefined,
+          balanceText: val !== undefined ? `${String(val)} SMS` : undefined,
+          latencyMs,
+        };
+      }
+      if (cfg.provider === 'beem') {
+        const authHeader = `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.secretValue}`).toString('base64')}`;
+        const res = await fetch('https://apisms.beem.africa/public/v1/vendors/balance', {
+          headers: { Authorization: authHeader, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        const latencyMs = Date.now() - startedAt;
+        const json = (await res.json().catch(() => ({}))) as { data?: { credit_balance?: unknown } };
+        if (!res.ok) return { supported: true, available: false, latencyMs, error: `HTTP ${res.status}` };
+        const val = json.data?.credit_balance;
+        return {
+          supported: true,
+          available: val !== undefined,
+          balanceText: val !== undefined ? `${String(val)} Credits` : undefined,
+          latencyMs,
+        };
+      }
+      if (cfg.provider === 'africastalking') {
+        const isSandbox = cfg.username.toLowerCase() === 'sandbox';
+        const balanceUrl = isSandbox
+          ? `https://api.sandbox.africastalking.com/version1/user?username=${encodeURIComponent(cfg.username)}`
+          : `https://api.africastalking.com/version1/user?username=${encodeURIComponent(cfg.username)}`;
+        const res = await fetch(balanceUrl, {
+          headers: { apiKey: cfg.apiKey, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        const latencyMs = Date.now() - startedAt;
+        const json = (await res.json().catch(() => ({}))) as { UserData?: { balance?: string } };
+        if (!res.ok) return { supported: true, available: false, latencyMs, error: `HTTP ${res.status}` };
+        const val = json.UserData?.balance;
+        return {
+          supported: true,
+          available: Boolean(val),
+          balanceText: val || undefined,
+          latencyMs,
+        };
+      }
+      if (cfg.provider === 'twilio') {
+        const authHeader = `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.secretValue}`).toString('base64')}`;
+        const res = await fetch(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.apiKey)}/Balance.json`,
+          {
+            headers: { Authorization: authHeader, Accept: 'application/json' },
+            signal: controller.signal,
+          },
+        );
+        clearTimeout(timeout);
+        const latencyMs = Date.now() - startedAt;
+        const json = (await res.json().catch(() => ({}))) as { balance?: string; currency?: string };
+        if (!res.ok) return { supported: true, available: false, latencyMs, error: `HTTP ${res.status}` };
+        const val = json.balance ? `${json.balance} ${json.currency || ''}`.trim() : undefined;
+        return {
+          supported: true,
+          available: Boolean(val),
+          balanceText: val,
+          latencyMs,
+        };
+      }
+      clearTimeout(timeout);
+      return { supported: false, available: false, latencyMs: Date.now() - startedAt };
+    } catch (err) {
+      return {
+        supported: true,
+        available: false,
+        latencyMs: Date.now() - startedAt,
+        error: err instanceof Error ? err.message : 'Imeshindwa kusoma salio la SMS.',
+      };
+    }
   }
 
   interface SmsSendItemInput {
@@ -1241,17 +1836,28 @@ async function startServer() {
     customerName: string;
     recipientPhone: string;
     messageBody: string;
+    senderIdOverride?: string;
+    triggerType?: SmsTriggerType;
+    requireLive?: boolean;
   }
 
   interface SmsSendItemResult {
     success: boolean;
+    dispatchId: string;
     customerId: string;
     customerName: string;
     recipientPhone: string;
+    carrier: string;
     senderId: string;
+    encoding: 'GSM-7' | 'UCS-2';
+    charsCount: number;
     segmentsCount: number;
+    latencyMs: number;
+    retryCount: number;
     gatewayReference: string;
     gatewayMode: 'live_api' | 'sandbox_api';
+    provider: SmsProviderCode;
+    providerLabel: string;
     secretConfigured: boolean;
     signatureDigest: string;
     sentAt: string;
@@ -1260,39 +1866,59 @@ async function startServer() {
   }
 
   async function processSingleSms(input: SmsSendItemInput): Promise<SmsSendItemResult> {
+    const startedAt = Date.now();
     const cfg = getSmsGatewayConfig();
+    const effectiveSenderId = sanitizeSenderId(input.senderIdOverride, cfg.senderId);
     const sentAt = new Date().toISOString();
     const phone = normalizeSmsPhone(input.recipientPhone);
+    const carrier = phone ? detectTzCarrier(phone) : '-';
     const bodyText = (input.messageBody || '').trim().slice(0, 1000);
+    const triggerType: SmsTriggerType = input.triggerType || 'manual';
 
     if (!phone) {
       return {
         success: false,
+        dispatchId: '',
         customerId: input.customerId,
         customerName: input.customerName,
         recipientPhone: String(input.recipientPhone || ''),
-        senderId: cfg.senderId,
+        carrier: '-',
+        senderId: effectiveSenderId,
+        encoding: 'GSM-7',
+        charsCount: 0,
         segmentsCount: 0,
+        latencyMs: Date.now() - startedAt,
+        retryCount: 0,
         gatewayReference: '',
         gatewayMode: cfg.liveConfigured ? 'live_api' : 'sandbox_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
         secretConfigured: cfg.secretConfigured,
         signatureDigest: '',
         sentAt,
-        statusMessage: 'Namba ya simu si sahihi kwa kutuma SMS (tumia mfano 0712345678 au +255712345678).',
-        error: 'Namba ya simu si sahihi.',
+        statusMessage: 'Namba ya simu si ya Tanzania au si sahihi (tumia 07XXXXXXXX, 06XXXXXXXX au +2557XXXXXXXX).',
+        error: 'Namba ya simu si ya Tanzania au si sahihi.',
       };
     }
 
     if (bodyText.length < 2) {
       return {
         success: false,
+        dispatchId: '',
         customerId: input.customerId,
         customerName: input.customerName,
         recipientPhone: `+${phone}`,
-        senderId: cfg.senderId,
+        carrier,
+        senderId: effectiveSenderId,
+        encoding: 'GSM-7',
+        charsCount: bodyText.length,
         segmentsCount: 0,
+        latencyMs: Date.now() - startedAt,
+        retryCount: 0,
         gatewayReference: '',
         gatewayMode: cfg.liveConfigured ? 'live_api' : 'sandbox_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
         secretConfigured: cfg.secretConfigured,
         signatureDigest: '',
         sentAt,
@@ -1301,146 +1927,714 @@ async function startServer() {
       };
     }
 
-    const segmentsCount = Math.max(1, Math.ceil(bodyText.length / 160));
+    const encodingInfo = analyzeSmsEncodingServer(bodyText);
     const localRef = makeGatewayRef('SMS');
-    const payloadObj = {
-      sender_id: cfg.senderId,
-      from: cfg.senderId,
+    const canonicalPayloadJson = JSON.stringify({
+      provider: cfg.provider,
+      from: effectiveSenderId,
       to: `+${phone}`,
-      recipient: phone,
       message: bodyText,
-      text: bodyText,
       reference: localRef,
-    };
-    const payloadJson = JSON.stringify(payloadObj);
-    const hmacHex = signGatewayPayload(cfg.signingKey, sentAt, payloadJson);
+    });
+    const hmacHex = signGatewayPayload(cfg.signingKey, sentAt, canonicalPayloadJson);
     const signatureDigest = `sha256:${hmacHex.slice(0, 12)}`;
+    const messagePreview = bodyText.length > 140 ? `${bodyText.slice(0, 137)}...` : bodyText;
+
+    if (input.requireLive && !cfg.liveConfigured) {
+      const missingText = cfg.missingEnvVars.length > 0 ? ` (${cfg.missingEnvVars.join(', ')})` : '';
+      const errMsg = `Mfumo wa Live SMS Gateway bado haujaunganishwa kwenye Settings -> Secrets${missingText}.`;
+      return {
+        success: false,
+        dispatchId: '',
+        customerId: input.customerId,
+        customerName: input.customerName,
+        recipientPhone: `+${phone}`,
+        carrier,
+        senderId: effectiveSenderId,
+        encoding: encodingInfo.encoding,
+        charsCount: encodingInfo.charsCount,
+        segmentsCount: encodingInfo.segmentsCount,
+        latencyMs: Date.now() - startedAt,
+        retryCount: 0,
+        gatewayReference: '',
+        gatewayMode: 'sandbox_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
+        secretConfigured: cfg.secretConfigured,
+        signatureDigest,
+        sentAt,
+        statusMessage: errMsg,
+        error: errMsg,
+      };
+    }
 
     if (cfg.liveConfigured) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 15000);
-        const upstreamRes = await fetch(cfg.url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${cfg.apiKey}`,
-            'X-SMS-Timestamp': sentAt,
-            'X-SMS-Signature': `sha256=${hmacHex}`,
-            'X-Signature-Algorithm': 'HMAC-SHA256',
-          },
-          body: payloadJson,
-          signal: controller.signal,
-        });
-        clearTimeout(timeout);
+      let retryCount = 0;
+      const maxAttempts = 3;
+      let lastNetworkErr: unknown = null;
 
-        const upstreamJson = (await upstreamRes.json().catch(() => ({}))) as {
-          reference?: string;
-          messageId?: string;
-          id?: string;
-          message?: string;
-        };
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        retryCount = attempt - 1;
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 14000);
+          let upstreamRes: globalThis.Response;
 
-        if (!upstreamRes.ok) {
-          const msg =
-            upstreamJson.message || `Seva ya SMS Gateway imekataa ombi (${upstreamRes.status}).`;
-          return {
-            success: false,
+          if (cfg.provider === 'nextsms') {
+            upstreamRes = await fetch(cfg.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Authorization: buildNextSmsAuthHeader(cfg),
+              },
+              body: JSON.stringify({
+                from: effectiveSenderId,
+                to: phone,
+                text: bodyText,
+                reference: localRef,
+              }),
+              signal: controller.signal,
+            });
+          } else if (cfg.provider === 'beem') {
+            const authHeader = `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.secretValue}`).toString('base64')}`;
+            upstreamRes = await fetch(cfg.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Authorization: authHeader,
+              },
+              body: JSON.stringify({
+                source_addr: effectiveSenderId,
+                schedule_time: '',
+                encoding: encodingInfo.encoding === 'UCS-2' ? 8 : 0,
+                message: bodyText,
+                recipients: [{ recipient_id: '1', dest_addr: phone }],
+              }),
+              signal: controller.signal,
+            });
+          } else if (cfg.provider === 'africastalking') {
+            const params = new URLSearchParams({
+              username: cfg.username || 'sandbox',
+              to: `+${phone}`,
+              message: bodyText,
+            });
+            if (cfg.rawSenderIdConfigured || input.senderIdOverride) {
+              params.set('from', effectiveSenderId);
+            }
+            upstreamRes = await fetch(cfg.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Accept: 'application/json',
+                apiKey: cfg.apiKey,
+              },
+              body: params.toString(),
+              signal: controller.signal,
+            });
+          } else if (cfg.provider === 'twilio') {
+            const authHeader = `Basic ${Buffer.from(`${cfg.apiKey}:${cfg.secretValue}`).toString('base64')}`;
+            const params = new URLSearchParams({
+              From: effectiveSenderId,
+              To: `+${phone}`,
+              Body: bodyText,
+            });
+            upstreamRes = await fetch(cfg.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Accept: 'application/json',
+                Authorization: authHeader,
+              },
+              body: params.toString(),
+              signal: controller.signal,
+            });
+          } else {
+            upstreamRes = await fetch(cfg.url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                Authorization: `Bearer ${cfg.apiKey}`,
+                'X-SMS-Timestamp': sentAt,
+                'X-SMS-Signature': `sha256=${hmacHex}`,
+                'X-Signature-Algorithm': 'HMAC-SHA256',
+              },
+              body: JSON.stringify({
+                sender_id: effectiveSenderId,
+                from: effectiveSenderId,
+                to: `+${phone}`,
+                recipient: phone,
+                message: bodyText,
+                text: bodyText,
+                reference: localRef,
+              }),
+              signal: controller.signal,
+            });
+          }
+          clearTimeout(timeout);
+
+          // Retry transient rate limits or 5xx upstream gateway errors
+          if (
+            attempt < maxAttempts &&
+            (upstreamRes.status === 429 || upstreamRes.status === 502 || upstreamRes.status === 503 || upstreamRes.status === 504)
+          ) {
+            await new Promise((r) => setTimeout(r, attempt === 1 ? 350 : 850));
+            continue;
+          }
+
+          const upstreamJson = (await upstreamRes.json().catch(() => ({}))) as {
+            reference?: string;
+            messageId?: string;
+            id?: string;
+            sid?: string;
+            request_id?: string | number;
+            successful?: boolean;
+            valid?: number;
+            invalid?: number;
+            code?: number;
+            message?: string;
+            error?: string;
+            messages?: {
+              messageId?: string;
+              status?: { groupName?: string; name?: string; description?: string };
+            }[];
+            SMSMessageData?: {
+              Message?: string;
+              Recipients?: { messageId?: string; status?: string; statusCode?: number }[];
+            };
+          };
+
+          // Detect provider-specific semantic rejection even when HTTP is 200 OK
+          const nextSmsStatusGroup = (upstreamJson.messages?.[0]?.status?.groupName || '').toUpperCase();
+          const nextSmsRejected =
+            cfg.provider === 'nextsms' &&
+            (nextSmsStatusGroup === 'REJECTED' || nextSmsStatusGroup === 'UNDELIVERABLE');
+          const beemRejected =
+            cfg.provider === 'beem' &&
+            (upstreamJson.successful === false ||
+              (Number(upstreamJson.valid ?? 1) === 0 && Number(upstreamJson.invalid ?? 0) > 0) ||
+              (typeof upstreamJson.code === 'number' && upstreamJson.code !== 100 && upstreamJson.successful !== true));
+          const atRecipientStatus = upstreamJson.SMSMessageData?.Recipients?.[0]?.status || '';
+          const atRejected =
+            cfg.provider === 'africastalking' &&
+            Boolean(atRecipientStatus) &&
+            !/success|queued|sent/i.test(atRecipientStatus);
+
+          if (!upstreamRes.ok || nextSmsRejected || beemRejected || atRejected) {
+            const msg =
+              upstreamJson.messages?.[0]?.status?.description ||
+              upstreamJson.messages?.[0]?.status?.name ||
+              (atRejected ? `Africa's Talking: ${atRecipientStatus}` : '') ||
+              upstreamJson.message ||
+              upstreamJson.error ||
+              `${cfg.providerLabel} imekataa ombi (${upstreamRes.status}).`;
+            const latencyMs = Date.now() - startedAt;
+            const ref = String(
+              upstreamJson.reference || upstreamJson.messages?.[0]?.messageId || localRef,
+            );
+            recordSmsDispatchEntry({
+              id: localRef,
+              customerId: input.customerId,
+              customerName: input.customerName,
+              recipientPhone: `+${phone}`,
+              carrier,
+              senderId: effectiveSenderId,
+              encoding: encodingInfo.encoding,
+              charsCount: encodingInfo.charsCount,
+              segmentsCount: encodingInfo.segmentsCount,
+              latencyMs,
+              retryCount,
+              gatewayReference: ref,
+              gatewayMode: 'live_api',
+              provider: cfg.provider,
+              providerLabel: cfg.providerLabel,
+              status: 'failed',
+              triggerType,
+              sentAt,
+              messagePreview,
+              fullMessage: bodyText,
+              statusMessage: msg,
+            });
+            return {
+              success: false,
+              dispatchId: localRef,
+              customerId: input.customerId,
+              customerName: input.customerName,
+              recipientPhone: `+${phone}`,
+              carrier,
+              senderId: effectiveSenderId,
+              encoding: encodingInfo.encoding,
+              charsCount: encodingInfo.charsCount,
+              segmentsCount: encodingInfo.segmentsCount,
+              latencyMs,
+              retryCount,
+              gatewayReference: ref,
+              gatewayMode: 'live_api',
+              provider: cfg.provider,
+              providerLabel: cfg.providerLabel,
+              secretConfigured: cfg.secretConfigured,
+              signatureDigest,
+              sentAt,
+              statusMessage: msg,
+              error: msg,
+            };
+          }
+
+          const ref = String(
+            upstreamJson.reference ||
+              upstreamJson.messageId ||
+              upstreamJson.sid ||
+              upstreamJson.id ||
+              upstreamJson.request_id ||
+              upstreamJson.messages?.[0]?.messageId ||
+              upstreamJson.SMSMessageData?.Recipients?.[0]?.messageId ||
+              localRef,
+          );
+          const latencyMs = Date.now() - startedAt;
+          const successMsg =
+            upstreamJson.message ||
+            upstreamJson.SMSMessageData?.Message ||
+            `SMS imetumwa kupitia ${cfg.providerLabel} kwenda +${phone} (${carrier} · ${encodingInfo.segmentsCount}x ${encodingInfo.encoding} · Ref: ${ref}).`;
+
+          recordSmsDispatchEntry({
+            id: localRef,
             customerId: input.customerId,
             customerName: input.customerName,
             recipientPhone: `+${phone}`,
-            senderId: cfg.senderId,
-            segmentsCount,
-            gatewayReference: upstreamJson.reference || '',
+            carrier,
+            senderId: effectiveSenderId,
+            encoding: encodingInfo.encoding,
+            charsCount: encodingInfo.charsCount,
+            segmentsCount: encodingInfo.segmentsCount,
+            latencyMs,
+            retryCount,
+            gatewayReference: ref,
             gatewayMode: 'live_api',
+            provider: cfg.provider,
+            providerLabel: cfg.providerLabel,
+            status: 'accepted',
+            triggerType,
+            sentAt,
+            messagePreview,
+            fullMessage: bodyText,
+            statusMessage: successMsg,
+          });
+
+          return {
+            success: true,
+            dispatchId: localRef,
+            customerId: input.customerId,
+            customerName: input.customerName,
+            recipientPhone: `+${phone}`,
+            carrier,
+            senderId: effectiveSenderId,
+            encoding: encodingInfo.encoding,
+            charsCount: encodingInfo.charsCount,
+            segmentsCount: encodingInfo.segmentsCount,
+            latencyMs,
+            retryCount,
+            gatewayReference: ref,
+            gatewayMode: 'live_api',
+            provider: cfg.provider,
+            providerLabel: cfg.providerLabel,
             secretConfigured: cfg.secretConfigured,
             signatureDigest,
             sentAt,
-            statusMessage: msg,
-            error: msg,
+            statusMessage: successMsg,
           };
+        } catch (err) {
+          lastNetworkErr = err;
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, attempt === 1 ? 350 : 850));
+            continue;
+          }
         }
-
-        const ref = upstreamJson.reference || upstreamJson.messageId || upstreamJson.id || localRef;
-        return {
-          success: true,
-          customerId: input.customerId,
-          customerName: input.customerName,
-          recipientPhone: `+${phone}`,
-          senderId: cfg.senderId,
-          segmentsCount,
-          gatewayReference: String(ref),
-          gatewayMode: 'live_api',
-          secretConfigured: cfg.secretConfigured,
-          signatureDigest,
-          sentAt,
-          statusMessage:
-            upstreamJson.message ||
-            `SMS imetumwa kikamilifu kwenda +${phone} (${segmentsCount} sehemu · Ref: ${ref}).`,
-        };
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? `Hitilafu ya mtandao kwenda SMS Gateway: ${err.message}`
-            : 'Hitilafu ya muunganisho wa SMS Gateway.';
-        return {
-          success: false,
-          customerId: input.customerId,
-          customerName: input.customerName,
-          recipientPhone: `+${phone}`,
-          senderId: cfg.senderId,
-          segmentsCount,
-          gatewayReference: '',
-          gatewayMode: 'live_api',
-          secretConfigured: cfg.secretConfigured,
-          signatureDigest,
-          sentAt,
-          statusMessage: msg,
-          error: msg,
-        };
       }
+
+      const latencyMs = Date.now() - startedAt;
+      const msg =
+        lastNetworkErr instanceof Error
+          ? `Hitilafu ya mtandao kwenda ${cfg.providerLabel}: ${lastNetworkErr.message}`
+          : `Hitilafu ya muunganisho wa ${cfg.providerLabel}.`;
+      recordSmsDispatchEntry({
+        id: localRef,
+        customerId: input.customerId,
+        customerName: input.customerName,
+        recipientPhone: `+${phone}`,
+        carrier,
+        senderId: effectiveSenderId,
+        encoding: encodingInfo.encoding,
+        charsCount: encodingInfo.charsCount,
+        segmentsCount: encodingInfo.segmentsCount,
+        latencyMs,
+        retryCount,
+        gatewayReference: localRef,
+        gatewayMode: 'live_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
+        status: 'failed',
+        triggerType,
+        sentAt,
+        messagePreview,
+        fullMessage: bodyText,
+        statusMessage: msg,
+      });
+      return {
+        success: false,
+        dispatchId: localRef,
+        customerId: input.customerId,
+        customerName: input.customerName,
+        recipientPhone: `+${phone}`,
+        carrier,
+        senderId: effectiveSenderId,
+        encoding: encodingInfo.encoding,
+        charsCount: encodingInfo.charsCount,
+        segmentsCount: encodingInfo.segmentsCount,
+        latencyMs,
+        retryCount,
+        gatewayReference: localRef,
+        gatewayMode: 'live_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
+        secretConfigured: cfg.secretConfigured,
+        signatureDigest,
+        sentAt,
+        statusMessage: msg,
+        error: msg,
+      };
     }
 
-    return {
-      success: true,
+    const latencyMs = Math.max(12, Date.now() - startedAt);
+    const sandboxMsg = `SMS imetumwa kupitia API Sandbox (${cfg.providerLabel}) kwenda +${phone} (${carrier} · ${encodingInfo.segmentsCount}x ${encodingInfo.encoding} · Ref: ${localRef}).`;
+    recordSmsDispatchEntry({
+      id: localRef,
       customerId: input.customerId,
       customerName: input.customerName,
       recipientPhone: `+${phone}`,
-      senderId: cfg.senderId,
-      segmentsCount,
+      carrier,
+      senderId: effectiveSenderId,
+      encoding: encodingInfo.encoding,
+      charsCount: encodingInfo.charsCount,
+      segmentsCount: encodingInfo.segmentsCount,
+      latencyMs,
+      retryCount: 0,
       gatewayReference: localRef,
       gatewayMode: 'sandbox_api',
+      provider: cfg.provider,
+      providerLabel: cfg.providerLabel,
+      status: 'accepted',
+      triggerType,
+      sentAt,
+      messagePreview,
+      fullMessage: bodyText,
+      statusMessage: sandboxMsg,
+    });
+
+    return {
+      success: true,
+      dispatchId: localRef,
+      customerId: input.customerId,
+      customerName: input.customerName,
+      recipientPhone: `+${phone}`,
+      carrier,
+      senderId: effectiveSenderId,
+      encoding: encodingInfo.encoding,
+      charsCount: encodingInfo.charsCount,
+      segmentsCount: encodingInfo.segmentsCount,
+      latencyMs,
+      retryCount: 0,
+      gatewayReference: localRef,
+      gatewayMode: 'sandbox_api',
+      provider: cfg.provider,
+      providerLabel: cfg.providerLabel,
       secretConfigured: cfg.secretConfigured,
       signatureDigest,
       sentAt,
-      statusMessage: `SMS imetumwa kupitia API kwenda +${phone} (Sender: ${cfg.senderId} · Ref: ${localRef}).`,
+      statusMessage: sandboxMsg,
     };
   }
 
-  app.get('/api/sms/status', (_req: Request, res: Response) => {
+  app.get('/api/sms/status', async (req: Request, res: Response) => {
     const cfg = getSmsGatewayConfig();
-    const todayKey = new Date().toISOString().slice(0, 10);
-    const totalToday =
-      smsTelemetry.dateKey === todayKey ? smsTelemetry.totalDispatchedToday : 0;
+    const authCheck = verifyBearerToken(req);
+    const canViewSmsDetails = Boolean(
+      authCheck.valid &&
+        (authCheck.session.actorType === 'admin' ||
+          authCheck.session.permissions.includes('send_messages')),
+    );
+    const metrics = computeSmsSummaryMetrics();
+    const checkBalance = req.query.checkBalance === '1' && canViewSmsDetails;
+    const balanceInfo = checkBalance ? await fetchLiveSmsBalance() : undefined;
+
     res.json({
       ok: true,
       mode: cfg.liveConfigured ? 'live_api' : 'sandbox_api',
+      provider: cfg.provider,
+      providerLabel: cfg.providerLabel,
       senderId: cfg.senderId,
       apiKeyConfigured: cfg.apiKeyConfigured,
       secretConfigured: cfg.secretConfigured,
+      missingEnvVars: canViewSmsDetails ? cfg.missingEnvVars : [],
       envSecretKeyName: 'SMS_GATEWAY_SECRET_VALUE',
       signatureAlgorithm: 'HMAC-SHA256',
       ready: true,
-      totalDispatchedToday: totalToday,
+      totalDispatchedToday: metrics.totalDispatchedToday,
+      totalFailedToday: metrics.totalFailedToday,
+      totalSegmentsToday: metrics.totalSegmentsToday,
+      successRatePct: metrics.successRatePct,
+      averageLatencyMs: metrics.averageLatencyMs,
       lastAutoRunAt: smsTelemetry.lastAutoRunAt,
       lastAutoSentCount: smsTelemetry.lastAutoSentCount,
+      supportedProviders: Object.values(SMS_PROVIDERS),
+      balance: balanceInfo,
+      recentDispatches: canViewSmsDetails
+        ? smsTelemetry.recentDispatches.slice(0, 40).map(({ fullMessage: _omit, ...rest }) => rest)
+        : [],
     });
+  });
+
+  app.post('/api/sms/verify-connection', async (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
+    const cfg = getSmsGatewayConfig();
+    if (!cfg.liveConfigured) {
+      res.json({
+        ok: true,
+        mode: 'sandbox_api',
+        provider: cfg.provider,
+        providerLabel: cfg.providerLabel,
+        senderId: cfg.senderId,
+        connected: true,
+        latencyMs: 8,
+        message: `Mfumo uko kwenye SMS Sandbox Mode (${cfg.providerLabel}). Weka siri za ${cfg.providerLabel} kwenye Settings → Secrets kuwasha utumaji halisi wa mtandao.`,
+        missingEnvVars: SMS_PROVIDERS[cfg.provider].requiredEnvVars.filter((v) => !v.startsWith('SMS_PROVIDER=')),
+      });
+      return;
+    }
+
+    const bal = await fetchLiveSmsBalance();
+    res.json({
+      ok: true,
+      mode: 'live_api',
+      provider: cfg.provider,
+      providerLabel: cfg.providerLabel,
+      senderId: cfg.senderId,
+      connected: bal.available || !bal.error,
+      balance: bal,
+      latencyMs: bal.latencyMs ?? 0,
+      message: bal.available
+        ? `Muunganisho wa ${cfg.providerLabel} umethibitishwa (Salio: ${bal.balanceText}).`
+        : bal.error
+          ? `Muunganisho wa ${cfg.providerLabel} umerudisha hitilafu: ${bal.error}`
+          : `Mipangilio ya ${cfg.providerLabel} iko tayari (Endpoint imehakikiwa).`,
+    });
+  });
+
+  app.get('/api/sms/logs', (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status.toLowerCase() : 'all';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const filtered = smsTelemetry.recentDispatches
+      .filter((rec) => {
+        if (statusFilter !== 'all' && rec.status !== statusFilter) return false;
+        if (!q) return true;
+        return (
+          rec.customerName.toLowerCase().includes(q) ||
+          rec.recipientPhone.toLowerCase().includes(q) ||
+          rec.gatewayReference.toLowerCase().includes(q) ||
+          rec.carrier.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 100)
+      .map(({ fullMessage: _omit, ...rest }) => rest);
+
+    res.json({
+      ok: true,
+      logs: filtered,
+      metrics: computeSmsSummaryMetrics(),
+    });
+  });
+
+  app.post('/api/sms/test', async (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const requireLive = body.requireLive === true;
+    const cfg = getSmsGatewayConfig();
+    if (requireLive && !cfg.liveConfigured) {
+      res.status(412).json({
+        success: false,
+        error: `Mfumo wa Live SMS Gateway bado haujaunganishwa kwenye Settings -> Secrets (${cfg.missingEnvVars.join(', ') || 'SMS_GATEWAY_API_KEY'}).`,
+      });
+      return;
+    }
+    const phone = typeof body.recipientPhone === 'string' ? body.recipientPhone.trim() : '';
+    const customMsg =
+      typeof body.messageBody === 'string' && body.messageBody.trim().length >= 2
+        ? body.messageBody.trim()
+        : `Ujumbe wa majaribio kutoka MM-MICROFINANCE SMS API (${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}).`;
+    const senderIdOverride = typeof body.senderId === 'string' ? body.senderId : undefined;
+
+    const result = await processSingleSms({
+      customerId: 'test-sms',
+      customerName: 'Majaribio ya SMS API',
+      recipientPhone: phone,
+      messageBody: customMsg,
+      senderIdOverride,
+      triggerType: 'test',
+      requireLive,
+    });
+
+    if (!result.success) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/sms/retry', async (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
+    const body = (req.body || {}) as { dispatchId?: unknown };
+    const dispatchId = typeof body.dispatchId === 'string' ? body.dispatchId.trim() : '';
+    if (!dispatchId) {
+      res.status(400).json({ success: false, error: 'Kitambulisho cha ujumbe (dispatchId) kinahitajika.' });
+      return;
+    }
+    const existing = smsTelemetry.recentDispatches.find(
+      (d) => d.id === dispatchId || d.gatewayReference === dispatchId,
+    );
+    if (!existing) {
+      res.status(404).json({ success: false, error: 'Rekodi ya SMS haijapatikana tena kwenye kumbukumbu za seva.' });
+      return;
+    }
+    const result = await processSingleSms({
+      customerId: existing.customerId,
+      customerName: existing.customerName,
+      recipientPhone: existing.recipientPhone,
+      messageBody: existing.fullMessage || existing.messagePreview,
+      senderIdOverride: existing.senderId,
+      triggerType: existing.triggerType,
+    });
+    if (!result.success) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  function constantTimeTokenMatch(expected: string, provided: string): boolean {
+    if (!expected || !provided) return false;
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(provided, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function applyWebhookDeliveryUpdate(body: Record<string, unknown>) {
+    const ref = String(
+      body.reference || body.messageId || body.id || body.MessageSid || body.request_id || '',
+    ).trim();
+    const statusRaw = String(body.status || body.MessageStatus || body.statusName || '').toLowerCase();
+    const deliveredAt = new Date().toISOString();
+    let updated = false;
+    if (ref) {
+      const target = smsTelemetry.recentDispatches.find(
+        (d) => d.gatewayReference === ref || d.id === ref,
+      );
+      if (target) {
+        updated = true;
+        if (
+          statusRaw.includes('fail') ||
+          statusRaw.includes('reject') ||
+          statusRaw.includes('undeliver') ||
+          statusRaw.includes('expired')
+        ) {
+          target.status = 'failed';
+          target.statusMessage = `DLR: Imeshindikana (${statusRaw || 'failed'})`;
+        } else {
+          target.status = 'delivered';
+          target.deliveredAt = deliveredAt;
+          target.statusMessage = `DLR: Imepokelewa kwenye simu ya mteja (${new Date(deliveredAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})`;
+        }
+      }
+    }
+    return { ref: ref || null, updated, deliveredAt };
+  }
+
+  app.post('/api/sms/webhook', (req: Request, res: Response) => {
+    const cfg = getSmsGatewayConfig();
+    if (!cfg.secretConfigured) {
+      res.status(503).json({
+        ok: false,
+        error: 'SMS_GATEWAY_SECRET_VALUE haijawekwa kwenye vigezo vya seva.',
+      });
+      return;
+    }
+
+    const timestamp = String(req.header('x-sms-timestamp') || '').trim();
+    const signature = String(req.header('x-sms-signature') || '').trim();
+    const webhookTokenHeader = String(req.header('x-webhook-token') || '').trim();
+    const authHeader = String(req.header('authorization') || '').trim();
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+    if (signature) {
+      const tsMs = Date.parse(timestamp);
+      if (!Number.isFinite(tsMs) || Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+        res.status(401).json({ ok: false, error: 'Muda wa sahihi ya webhook umekwisha au si sahihi.' });
+        return;
+      }
+      const payloadJson = JSON.stringify(req.body || {});
+      if (!verifyHmacSignature(cfg.secretValue, timestamp, payloadJson, signature)) {
+        res.status(401).json({ ok: false, error: 'Sahihi ya HMAC-SHA256 si sahihi.' });
+        return;
+      }
+    } else if (
+      !constantTimeTokenMatch(cfg.secretValue, webhookTokenHeader) &&
+      !constantTimeTokenMatch(cfg.secretValue, bearerToken)
+    ) {
+      res.status(401).json({
+        ok: false,
+        error: 'Sahihi ya webhook (X-SMS-Signature au X-Webhook-Token) inahitajika.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const outcome = applyWebhookDeliveryUpdate(body);
+    res.json({ ok: true, verified: true, ...outcome });
+  });
+
+  app.post('/api/sms/webhook-test', (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
+    const body = (req.body || {}) as { reference?: unknown; status?: unknown };
+    const ref = typeof body.reference === 'string' ? body.reference.trim() : '';
+    const status = typeof body.status === 'string' ? body.status.trim() : 'delivered';
+    if (!ref) {
+      res.status(400).json({ ok: false, error: 'Rejea ya SMS (reference) inahitajika.' });
+      return;
+    }
+    const outcome = applyWebhookDeliveryUpdate({ reference: ref, status });
+    res.json({ ok: true, simulated: true, ...outcome });
   });
 
   app.post('/api/sms/send', async (req: Request, res: Response) => {
     if (!requireAuthAndPermission(req, res, 'send_messages')) return;
     const body = (req.body || {}) as Record<string, unknown>;
-    const triggerType = body.triggerType === 'auto_24h' ? 'auto_24h' : 'manual';
+    const requireLive = body.requireLive === true;
+    const cfg = getSmsGatewayConfig();
+    if (requireLive && !cfg.liveConfigured) {
+      res.status(412).json({
+        success: false,
+        error: `Mfumo wa Live SMS Gateway bado haujaunganishwa kwenye Settings -> Secrets (${cfg.missingEnvVars.join(', ') || 'SMS_GATEWAY_API_KEY'}).`,
+      });
+      return;
+    }
+    const triggerType: SmsTriggerType =
+      body.triggerType === 'auto_24h' ||
+      body.triggerType === 'receipt' ||
+      body.triggerType === 'loan_approved'
+        ? body.triggerType
+        : 'manual';
     if (typeof body.customerId !== 'string' || !body.customerId.trim()) {
       res.status(400).json({ success: false, error: 'Chagua mteja kabla ya kutuma SMS.' });
       return;
@@ -1452,20 +2646,37 @@ async function startServer() {
         typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 120) : 'Mteja',
       recipientPhone: typeof body.recipientPhone === 'string' ? body.recipientPhone : '',
       messageBody: typeof body.messageBody === 'string' ? body.messageBody : '',
+      senderIdOverride: typeof body.senderId === 'string' ? body.senderId : undefined,
+      triggerType,
+      requireLive,
     });
 
     if (!result.success) {
       res.status(400).json(result);
       return;
     }
-    recordSmsDispatch(1, triggerType);
     res.json(result);
   });
 
   app.post('/api/sms/send-bulk', async (req: Request, res: Response) => {
     if (!requireAuthAndPermission(req, res, 'send_messages')) return;
-    const body = (req.body || {}) as { items?: unknown; triggerType?: unknown };
-    const triggerType = body.triggerType === 'auto_24h' ? 'auto_24h' : 'manual';
+    const body = (req.body || {}) as { items?: unknown; triggerType?: unknown; senderId?: unknown; requireLive?: unknown };
+    const requireLive = body.requireLive === true;
+    const cfg = getSmsGatewayConfig();
+    if (requireLive && !cfg.liveConfigured) {
+      res.status(412).json({
+        ok: false,
+        error: `Mfumo wa Live SMS Gateway bado haujaunganishwa kwenye Settings -> Secrets (${cfg.missingEnvVars.join(', ') || 'SMS_GATEWAY_API_KEY'}).`,
+      });
+      return;
+    }
+    const triggerType: SmsTriggerType =
+      body.triggerType === 'auto_24h' ||
+      body.triggerType === 'receipt' ||
+      body.triggerType === 'loan_approved'
+        ? body.triggerType
+        : 'manual';
+    const senderIdOverride = typeof body.senderId === 'string' ? body.senderId : undefined;
     if (!Array.isArray(body.items) || body.items.length === 0) {
       res.status(400).json({ ok: false, error: 'Chagua angalau mteja mmoja kutuma SMS.' });
       return;
@@ -1475,30 +2686,113 @@ async function startServer() {
       return;
     }
 
-    const results: SmsSendItemResult[] = [];
-    for (const raw of body.items) {
+    const inputs: SmsSendItemInput[] = body.items.map((raw) => {
       const item = (raw || {}) as Record<string, unknown>;
-      const r = await processSingleSms({
+      return {
         customerId: typeof item.customerId === 'string' ? item.customerId.trim().slice(0, 128) : '',
         customerName:
           typeof item.customerName === 'string' ? item.customerName.trim().slice(0, 120) : 'Mteja',
         recipientPhone: typeof item.recipientPhone === 'string' ? item.recipientPhone : '',
         messageBody: typeof item.messageBody === 'string' ? item.messageBody : '',
-      });
-      results.push(r);
+        senderIdOverride,
+        triggerType,
+        requireLive,
+      };
+    });
+
+    // Concurrency-controlled parallel dispatch (6 concurrent requests) preserving order
+    const CONCURRENCY = 6;
+    const results: SmsSendItemResult[] = new Array(inputs.length);
+    for (let offset = 0; offset < inputs.length; offset += CONCURRENCY) {
+      const slice = inputs.slice(offset, offset + CONCURRENCY);
+      const batch = await Promise.all(slice.map((inp) => processSingleSms(inp)));
+      for (let j = 0; j < batch.length; j++) {
+        results[offset + j] = batch[j];
+      }
     }
 
     const totalSent = results.filter((r) => r.success).length;
-    if (totalSent > 0) {
-      recordSmsDispatch(totalSent, triggerType);
-    }
-
     res.json({
       ok: true,
       results,
       totalSent,
       totalFailed: results.filter((r) => !r.success).length,
       triggerType,
+    });
+  });
+
+  // =========================================================================
+  // Google Cloud Run Health & Custom Domain (www.mm-microfinance.co.tz) Status
+  // =========================================================================
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      service: CLOUD_RUN_SERVICE_ID,
+      region: CLOUD_RUN_REGION,
+      firebaseProjectId: firebaseAppletConfig.projectId,
+      domain: CANONICAL_DOMAIN,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  async function safeDnsQuery<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await Promise.race([
+        fn(),
+        new Promise<T>((resolve) => setTimeout(() => resolve(fallback), 2500)),
+      ]);
+    } catch {
+      return fallback;
+    }
+  }
+
+  app.get('/api/domain/status', async (req: Request, res: Response) => {
+    const [wwwA, wwwCname, apexA, apexTxt] = await Promise.all([
+      safeDnsQuery(() => dns.resolve4(CANONICAL_DOMAIN), [] as string[]),
+      safeDnsQuery(() => dns.resolveCname(CANONICAL_DOMAIN), [] as string[]),
+      safeDnsQuery(() => dns.resolve4(APEX_DOMAIN), [] as string[]),
+      safeDnsQuery(() => dns.resolveTxt(APEX_DOMAIN), [] as string[][]),
+    ]);
+
+    const flatTxt = apexTxt.map((parts) => parts.join(''));
+    const allHostsAndIps = [...wwwA, ...wwwCname, ...apexA];
+    const pointsToFirebaseOrGoogleCloud =
+      wwwA.includes('199.36.158.100') ||
+      apexA.includes('199.36.158.100') ||
+      wwwCname.some(
+        (c) =>
+          c.includes('web.app') ||
+          c.includes('firebaseapp.com') ||
+          c.includes('ghs.googlehosted.com'),
+      );
+
+    const requestHost = (req.get('host') || '').toLowerCase();
+    const isServedOnCustomDomain =
+      requestHost === CANONICAL_DOMAIN || requestHost === APEX_DOMAIN;
+
+    res.json({
+      ok: true,
+      canonicalDomain: CANONICAL_DOMAIN,
+      apexDomain: APEX_DOMAIN,
+      canonicalOrigin: `https://${CANONICAL_DOMAIN}`,
+      firebaseProjectId: firebaseAppletConfig.projectId,
+      firebaseAuthDomain: firebaseAppletConfig.authDomain,
+      firestoreDatabaseId:
+        (firebaseAppletConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+        'ai-studio-def5f753-30a4-45be-ab3e-ee2c5b8679c7',
+      cloudRunServiceId: CLOUD_RUN_SERVICE_ID,
+      cloudRunRegion: CLOUD_RUN_REGION,
+      currentHost: requestHost,
+      isServedOnCustomDomain,
+      dns: {
+        wwwA,
+        wwwCname,
+        apexA,
+        apexTxt: flatTxt,
+        hasAnyDnsRecord: allHostsAndIps.length > 0,
+        pointsToFirebaseOrGoogleCloud,
+      },
+      checkedAt: new Date().toISOString(),
     });
   });
 
@@ -1542,10 +2836,29 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const lower = filePath.toLowerCase();
+          if (lower.endsWith('.html') || lower.endsWith('.pdf')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=300');
+          }
+        },
+      }),
+    );
     app.get('*', (_req: Request, res: Response) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build output not found. Run npm run build.');

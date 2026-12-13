@@ -23,7 +23,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
     function isAdmin() {
-      return isVerified() && request.auth.token.email == 'kennethmhaiki@gmail.com';
+      return isVerified() && request.auth.token.email in [
+        'kennethmhaiki@gmail.com',
+        'mm-microfinance2026@gmail.com'
+      ];
     }
     function isNonEmptyStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
@@ -92,7 +95,8 @@ service cloud.firestore {
           'witnessName', 'witnessPhone', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'fullName', 'phone', 'email', 'idNumber', 'street', 'district', 'occupation',
+          'ownerId', 'fullName', 'phone', 'email', 'idType', 'idNumber',
+          'idAttachmentName', 'idAttachmentDataUrl', 'street', 'district', 'occupation',
           'witnessName', 'witnessPhone', 'witnessStreet', 'witnessDistrict', 'collateral',
           'bankName', 'bankAccountNumber', 'isGovernmentEmployee', 'checkNumber', 'bankMandateActive',
           'createdAt', 'updatedAt'
@@ -102,7 +106,10 @@ service cloud.firestore {
         && isNonEmptyStr(data.fullName, 2, 120)
         && isNonEmptyStr(data.phone, 5, 30)
         && isOptStr(data, 'email', 120)
+        && (!('idType' in data) || data.idType in ['', 'nida', 'employee'])
         && isOptStr(data, 'idNumber', 60)
+        && isOptStr(data, 'idAttachmentName', 160)
+        && isOptStr(data, 'idAttachmentDataUrl', 350000)
         && isNonEmptyStr(data.street, 2, 100)
         && isNonEmptyStr(data.district, 2, 80)
         && isOptStr(data, 'occupation', 100)
@@ -216,7 +223,8 @@ service cloud.firestore {
           'durationCount', 'status', 'submittedDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'fullName', 'phone', 'email', 'idNumber', 'street', 'district', 'occupation',
+          'ownerId', 'fullName', 'phone', 'email', 'idType', 'idNumber',
+          'idAttachmentName', 'idAttachmentDataUrl', 'street', 'district', 'occupation',
           'witnessName', 'witnessPhone', 'collateral',
           'bankName', 'bankAccountNumber', 'isGovernmentEmployee', 'checkNumber',
           'loanTypeName', 'requestedAmount',
@@ -227,7 +235,10 @@ service cloud.firestore {
         && isNonEmptyStr(data.fullName, 2, 120)
         && isNonEmptyStr(data.phone, 5, 30)
         && isOptStr(data, 'email', 120)
+        && (!('idType' in data) || data.idType in ['', 'nida', 'employee'])
         && isOptStr(data, 'idNumber', 60)
+        && isOptStr(data, 'idAttachmentName', 160)
+        && isOptStr(data, 'idAttachmentDataUrl', 350000)
         && isNonEmptyStr(data.street, 2, 100)
         && isNonEmptyStr(data.district, 2, 80)
         && isOptStr(data, 'occupation', 100)
@@ -406,7 +417,8 @@ service cloud.firestore {
         && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'phone', 'email', 'idNumber', 'street', 'district', 'occupation',
+            'fullName', 'phone', 'email', 'idType', 'idNumber', 'idAttachmentName', 'idAttachmentDataUrl',
+            'street', 'district', 'occupation',
             'witnessName', 'witnessPhone', 'witnessStreet', 'witnessDistrict', 'collateral',
             'bankName', 'bankAccountNumber', 'isGovernmentEmployee', 'checkNumber', 'bankMandateActive',
             'updatedAt'
@@ -448,6 +460,17 @@ service cloud.firestore {
                 'totalDue', 'collateral', 'notes', 'status', 'updatedAt'
               ])
             )
+          ) ||
+          (
+            // Action: Reverse Mistaken Repayment (allows reopening a completed loan only when reducing paid totals)
+            existing().status == 'completed' &&
+            incoming().status in ['active', 'overdue'] &&
+            incoming().totalPaidPrincipal <= existing().totalPaidPrincipal &&
+            incoming().totalPaidInterest <= existing().totalPaidInterest &&
+            incoming().totalPaidPenalty <= existing().totalPaidPenalty &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalPaidPrincipal', 'totalPaidInterest', 'totalPaidPenalty', 'status', 'updatedAt'
+            ])
           )
         );
       allow delete: if isValidId(loanId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());

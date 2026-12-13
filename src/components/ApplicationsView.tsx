@@ -4,11 +4,13 @@ import {
   CheckCircle2,
   Copy,
   FileCheck2,
+  Mail,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { formatFirestoreErrorForUser } from '../services/dataStore';
+import { formatFirestoreErrorForUser, normalizeCompanyEmail } from '../services/dataStore';
+import { buildMailtoHref } from '../services/notifications';
 import {
   CompanySettings,
   InterestType,
@@ -27,6 +29,12 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
+import {
+  getIdTypeLabel,
+  IdAttachmentPreviewModal,
+  IdPreviewTriggerBadge,
+} from './IdAttachmentControls';
+import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
 
 interface ApplicationsViewProps {
   applications: LoanApplication[];
@@ -60,6 +68,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   const [approveTarget, setApproveTarget] = useState<LoanApplication | null>(null);
   const [rejectTarget, setRejectTarget] = useState<LoanApplication | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LoanApplication | null>(null);
+  const [idPreviewTarget, setIdPreviewTarget] = useState<LoanApplication | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
@@ -75,6 +84,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   );
 
   const shareableApplyLink = getOfficialApplyUrl();
+  const companyEmail = normalizeCompanyEmail(company.email);
 
   const handleCopyApplyLink = async () => {
     try {
@@ -95,8 +105,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Pitia maombi ya wateja kutoka{' '}
-            <span className="font-semibold text-emerald-700">{OFFICIAL_DOMAIN}</span>, badilisha
-            masharti ikibidi, na uyapitishe au kuyakataa
+            <span className="font-semibold text-emerald-700">{OFFICIAL_DOMAIN}</span> (Email rasmi:{' '}
+            <a
+              href={`mailto:${companyEmail}`}
+              className="font-semibold text-slate-800 hover:text-emerald-700 underline"
+            >
+              {companyEmail}
+            </a>
+            ), badilisha masharti ikibidi, na uyapitishe au kuyakataa
           </p>
         </div>
 
@@ -182,6 +198,18 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       <div className="text-xs text-slate-500 font-mono-num">
                         {app.phone} · Shahidi: {app.witnessName} ({app.witnessPhone})
                       </div>
+                      {app.email && (
+                        <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                          <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span>{app.email}</span>
+                        </div>
+                      )}
+                      <IdPreviewTriggerBadge
+                        idType={app.idType}
+                        idNumber={app.idNumber}
+                        hasAttachment={isSafeAttachmentDataUrl(app.idAttachmentDataUrl)}
+                        onPreview={() => setIdPreviewTarget(app)}
+                      />
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">
                       <div>
@@ -234,6 +262,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                                   LOAN_PROGRESS_STAGES[1],
                                   company.phone,
                                   app.requestedAmount,
+                                  companyEmail,
                                 ),
                               )}`}
                               target="_blank"
@@ -242,6 +271,27 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             >
                               Unashughulikiwa (WA)
                             </a>
+                            {app.email && app.email.trim() && (
+                              <a
+                                href={buildMailtoHref(
+                                  app.email,
+                                  `Taarifa ya Ombi la Mkopo - ${company.companyName}`,
+                                  buildLoanProcessingMessage(
+                                    app.fullName,
+                                    company.companyName,
+                                    LOAN_PROGRESS_STAGES[1],
+                                    company.phone,
+                                    app.requestedAmount,
+                                    companyEmail,
+                                  ),
+                                )}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
+                                title={`Tuma Email kwa ${app.email}`}
+                              >
+                                <Mail className="w-3 h-3" />
+                                <span>Email</span>
+                              </a>
+                            )}
                             <button
                               type="button"
                               onClick={() => setApproveTarget(app)}
@@ -261,18 +311,37 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           </>
                         )}
                         {app.status !== 'pending' && (
-                          <a
-                            href={`https://wa.me/${normalizeTzPhone(app.phone)}?text=${encodeURIComponent(
-                              app.status === 'approved'
-                                ? `Habari ${app.fullName}, ombi lako la mkopo wa ${formatTZS(app.requestedAmount)} limepitishwa na ${company.companyName}. Tafadhali wasiliana nasi kupitia ${company.phone}.`
-                                : `Habari ${app.fullName}, samahani ombi lako la mkopo katika ${company.companyName} halijapitishwa kwa sasa. Sababu: ${app.reviewNote || 'Vigezo havijakidhi'}.`,
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
-                          >
-                            Mjuze WhatsApp
-                          </a>
+                          <>
+                            <a
+                              href={`https://wa.me/${normalizeTzPhone(app.phone)}?text=${encodeURIComponent(
+                                app.status === 'approved'
+                                  ? `Habari ${app.fullName}, ombi lako la mkopo wa ${formatTZS(app.requestedAmount)} limepitishwa na ${company.companyName}. Tafadhali wasiliana nasi kupitia ${company.phone} au Email: ${companyEmail}.`
+                                  : `Habari ${app.fullName}, samahani ombi lako la mkopo katika ${company.companyName} halijapitishwa kwa sasa. Sababu: ${app.reviewNote || 'Vigezo havijakidhi'}. Kwa maelezo zaidi wasiliana kupitia ${company.phone} au ${companyEmail}.`,
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
+                            >
+                              Mjuze WhatsApp
+                            </a>
+                            {app.email && app.email.trim() && (
+                              <a
+                                href={buildMailtoHref(
+                                  app.email,
+                                  app.status === 'approved'
+                                    ? `Ombi la Mkopo Limepitishwa - ${company.companyName}`
+                                    : `Taarifa ya Ombi la Mkopo - ${company.companyName}`,
+                                  app.status === 'approved'
+                                    ? `Habari ${app.fullName},\n\nOmbi lako la mkopo wa ${formatTZS(app.requestedAmount)} limepitishwa na ${company.companyName}.\nTafadhali wasiliana nasi kupitia simu ${company.phone} au email ${companyEmail}.\n\nAsante.`
+                                    : `Habari ${app.fullName},\n\nSamahani ombi lako la mkopo katika ${company.companyName} halijapitishwa kwa sasa.\nSababu: ${app.reviewNote || 'Vigezo havijakidhi'}.\nKwa maelezo zaidi wasiliana kupitia simu ${company.phone} au email ${companyEmail}.`,
+                                )}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 rounded-md hover:bg-slate-100 whitespace-nowrap"
+                              >
+                                <Mail className="w-3 h-3" />
+                                <span>Email</span>
+                              </a>
+                            )}
+                          </>
                         )}
                         <button
                           type="button"
@@ -299,11 +368,28 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         <ApproveModal
           application={approveTarget}
           defaultPenaltyPercent={company.defaultPenaltyPercent}
+          onPreviewId={
+            isSafeAttachmentDataUrl(approveTarget.idAttachmentDataUrl)
+              ? () => setIdPreviewTarget(approveTarget)
+              : undefined
+          }
           onClose={() => setApproveTarget(null)}
           onConfirm={async (terms) => {
             await onApprove(approveTarget, terms);
             setApproveTarget(null);
           }}
+        />
+      )}
+
+      {idPreviewTarget && (
+        <IdAttachmentPreviewModal
+          applicantName={idPreviewTarget.fullName}
+          phone={idPreviewTarget.phone}
+          idType={idPreviewTarget.idType}
+          idNumber={idPreviewTarget.idNumber}
+          attachmentName={idPreviewTarget.idAttachmentName}
+          attachmentDataUrl={idPreviewTarget.idAttachmentDataUrl}
+          onClose={() => setIdPreviewTarget(null)}
         />
       )}
 
@@ -372,6 +458,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 const ApproveModal: React.FC<{
   application: LoanApplication;
   defaultPenaltyPercent: number;
+  onPreviewId?: () => void;
   onClose: () => void;
   onConfirm: (terms: {
     principal: number;
@@ -383,7 +470,7 @@ const ApproveModal: React.FC<{
     startDate: string;
     reviewNote: string;
   }) => Promise<void>;
-}> = ({ application, defaultPenaltyPercent, onClose, onConfirm }) => {
+}> = ({ application, defaultPenaltyPercent, onPreviewId, onClose, onConfirm }) => {
   const [principal, setPrincipal] = useState(String(application.requestedAmount));
   const [interestType, setInterestType] = useState<InterestType>(application.interestType);
   const [interestValue, setInterestValue] = useState(String(application.interestValue));
@@ -457,6 +544,28 @@ const ApproveModal: React.FC<{
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {(application.idNumber || application.idType || onPreviewId) && (
+            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-slate-700">
+                <span className="font-semibold text-slate-900">
+                  {getIdTypeLabel(application.idType)}:
+                </span>{' '}
+                <span className="font-mono-num">{application.idNumber || 'Haijaandikwa'}</span>
+              </div>
+              {onPreviewId ? (
+                <button
+                  type="button"
+                  onClick={onPreviewId}
+                  className="px-2.5 py-1 font-semibold text-emerald-800 bg-white border border-emerald-300 rounded-md hover:bg-emerald-50"
+                >
+                  Angalia Nakala ya Kitambulisho
+                </button>
+              ) : (
+                <span className="text-amber-700 font-medium">Hakuna picha/PDF iliyoambatanishwa</span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">

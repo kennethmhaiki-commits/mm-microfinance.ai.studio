@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ApplicantIdType,
   BankCode,
   CompanySettings,
   Customer,
@@ -41,6 +42,12 @@ import {
   getLoanRemainingBalance,
   todayISO,
 } from '../utils/finance';
+import {
+  IdAttachmentField,
+  IdAttachmentPreviewModal,
+  IdPreviewTriggerBadge,
+} from './IdAttachmentControls';
+import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
 
 interface CustomersLoansViewProps {
   customers: Customer[];
@@ -125,7 +132,10 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [idType, setIdType] = useState<ApplicantIdType>('nida');
   const [idNumber, setIdNumber] = useState('');
+  const [idAttachmentName, setIdAttachmentName] = useState('');
+  const [idAttachmentDataUrl, setIdAttachmentDataUrl] = useState('');
   const [street, setStreet] = useState('');
   const [district, setDistrict] = useState(company.district || 'Tandahimba');
   const [occupation, setOccupation] = useState('');
@@ -177,6 +187,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
   const [deleteCustomerError, setDeleteCustomerError] = useState('');
   const [addingLoanCustomer, setAddingLoanCustomer] = useState<Customer | null>(null);
   const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
+  const [idPreviewCustomer, setIdPreviewCustomer] = useState<Customer | null>(null);
 
   const previewCalc = useMemo(() => {
     return calculateLoan(
@@ -205,7 +216,10 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
     setFullName('');
     setPhone('');
     setEmail('');
+    setIdType('nida');
     setIdNumber('');
+    setIdAttachmentName('');
+    setIdAttachmentDataUrl('');
     setStreet('');
     setDistrict(company.district || 'Tandahimba');
     setOccupation('');
@@ -260,7 +274,10 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
           fullName: fName,
           phone: fPhone,
           email: email.trim(),
+          idType,
           idNumber: idNumber.trim(),
+          idAttachmentName,
+          idAttachmentDataUrl,
           street: fStreet,
           district: fDistrict,
           occupation: occupation.trim(),
@@ -493,19 +510,6 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Namba ya Kitambulisho (NIDA/Kura/Kazi)
-              </label>
-              <input
-                type="text"
-                value={idNumber}
-                onChange={(e) => setIdNumber(e.target.value)}
-                placeholder="Mfano: 19900512-12345-00001-20"
-                className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
                 Mtaa Anapoishi *
               </label>
               <input
@@ -585,6 +589,19 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
               />
             </div>
           </div>
+
+          <IdAttachmentField
+            idType={idType}
+            idNumber={idNumber}
+            idAttachmentName={idAttachmentName}
+            idAttachmentDataUrl={idAttachmentDataUrl}
+            onChangeIdType={setIdType}
+            onChangeIdNumber={setIdNumber}
+            onChangeAttachment={(name, dataUrl) => {
+              setIdAttachmentName(name);
+              setIdAttachmentDataUrl(dataUrl);
+            }}
+          />
 
           {/* Section 1B: Akaunti ya Benki & Check Number (Makato ya Moja kwa Moja) */}
           <div className="pt-4 border-t border-slate-200 space-y-3">
@@ -965,6 +982,12 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                           {row.customer.email}
                         </div>
                       )}
+                      <IdPreviewTriggerBadge
+                        idType={row.customer.idType}
+                        idNumber={row.customer.idNumber}
+                        hasAttachment={isSafeAttachmentDataUrl(row.customer.idAttachmentDataUrl)}
+                        onPreview={() => setIdPreviewCustomer(row.customer)}
+                      />
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-600">
                       <div>
@@ -1210,6 +1233,18 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
           onClose={() => setStatementCustomer(null)}
         />
       )}
+
+      {idPreviewCustomer && (
+        <IdAttachmentPreviewModal
+          applicantName={idPreviewCustomer.fullName}
+          phone={idPreviewCustomer.phone}
+          idType={idPreviewCustomer.idType}
+          idNumber={idPreviewCustomer.idNumber}
+          attachmentName={idPreviewCustomer.idAttachmentName}
+          attachmentDataUrl={idPreviewCustomer.idAttachmentDataUrl}
+          onClose={() => setIdPreviewCustomer(null)}
+        />
+      )}
     </div>
   );
 };
@@ -1304,15 +1339,6 @@ const EditCustomerModal: React.FC<{
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Kitambulisho (NIDA/Kura)</label>
-            <input
-              type="text"
-              value={form.idNumber || ''}
-              onChange={(e) => setForm({ ...form, idNumber: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
-          </div>
-          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Mtaa *</label>
             <input
               type="text"
@@ -1368,6 +1394,24 @@ const EditCustomerModal: React.FC<{
               value={form.collateral || ''}
               onChange={(e) => setForm({ ...form, collateral: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <IdAttachmentField
+              idType={form.idType || ''}
+              idNumber={form.idNumber || ''}
+              idAttachmentName={form.idAttachmentName || ''}
+              idAttachmentDataUrl={form.idAttachmentDataUrl || ''}
+              onChangeIdType={(val) => setForm({ ...form, idType: val })}
+              onChangeIdNumber={(val) => setForm({ ...form, idNumber: val })}
+              onChangeAttachment={(name, dataUrl) =>
+                setForm({
+                  ...form,
+                  idAttachmentName: name,
+                  idAttachmentDataUrl: dataUrl,
+                })
+              }
             />
           </div>
 

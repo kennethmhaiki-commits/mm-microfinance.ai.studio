@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
-import { Download, X } from 'lucide-react';
+import { Download, Printer, X } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
+import { OfficeStamp } from './OfficeStamp';
 import {
   formatDateSW,
   formatTZS,
@@ -64,11 +65,15 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     });
   };
 
+  const handlePrint = () => {
+    window.print();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto print-modal-root">
+      <div className="bg-white border border-slate-200 rounded-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden print-modal-card">
         {/* Top Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 no-print">
           <div>
             <h3 className="text-base font-bold text-slate-900">
               Taarifa ya Mteja na Mikopo (Customer Statement)
@@ -79,6 +84,14 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Chapisha</span>
+            </button>
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -99,7 +112,19 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
         </div>
 
         {/* Scrollable Statement Body */}
-        <div className="p-6 space-y-6 overflow-y-auto">
+        <div className="p-6 space-y-6 overflow-y-auto print-only-area" id="printable-statement">
+          <div className="hidden print:block pb-3 border-b-2 border-slate-900 text-center">
+            <div className="text-base font-bold text-slate-900 uppercase">
+              {company.companyName} {company.district || 'TANDAHIMBA'}-
+              {company.region || 'MTAA WA AMANI-MTWARA'}
+            </div>
+            <div className="text-xs font-semibold text-slate-700 mt-0.5">
+              TAARIFA YA MTEJA NA MIKOPO (CUSTOMER STATEMENT)
+            </div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              {customer.fullName} · {customer.phone} · Tarehe: {formatDateSW(today)}
+            </div>
+          </div>
           {/* Customer & Guarantor Details */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
             <div className="space-y-1.5">
@@ -359,16 +384,42 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               </div>
             )}
           </div>
+          {/* Official Sign-off & Stamp */}
+          <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="text-xs text-slate-600 space-y-1.5 text-center sm:text-left">
+              <div className="font-semibold text-slate-900 uppercase">
+                Uthibitisho wa Ofisi ({company.companyName} - {company.district || 'TANDAHIMBA'})
+              </div>
+              <div>
+                Tarehe ya Taarifa:{' '}
+                <span className="font-semibold text-slate-900">{formatDateSW(today)}</span>
+              </div>
+              <div className="pt-2">Sahihi ya Afisa: ____________________________</div>
+            </div>
+            <OfficeStamp
+              dateStr={today}
+              dateLabel="TAREHE YA TAARIFA"
+              size={148}
+            />
+          </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3 shrink-0">
+        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3 shrink-0 no-print">
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
           >
             Funga
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" />
+            <span>Chapisha</span>
           </button>
           <button
             type="button"

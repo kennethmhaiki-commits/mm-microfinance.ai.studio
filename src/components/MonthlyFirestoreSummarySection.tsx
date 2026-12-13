@@ -105,9 +105,9 @@ export const MonthlyFirestoreSummarySection: React.FC<MonthlyFirestoreSummarySec
   const totalProfitMonth = activeSummary.interestCollected + activeSummary.penaltyPaid;
 
   return (
-    <section className="bg-white border border-emerald-200/80 rounded-xl overflow-hidden">
+    <section className="bg-white/70 backdrop-blur-[1.5px] border border-emerald-200/80 rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="px-6 py-4 bg-gradient-to-r from-emerald-50 via-teal-50/70 to-white border-b border-emerald-100 flex flex-wrap items-center justify-between gap-4">
+      <div className="px-6 py-4 bg-gradient-to-r from-emerald-50/75 via-teal-50/60 to-white/70 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
             Muhtasari wa Mwezi Husika — {formatMonthLabelSW(selectedMonth)}

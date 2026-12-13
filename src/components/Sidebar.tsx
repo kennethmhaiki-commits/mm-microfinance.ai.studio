@@ -1,17 +1,20 @@
 import React from 'react';
 import {
   BarChart3,
+  BookUser,
   Building2,
   Calculator,
   CalendarClock,
   ClipboardList,
   CreditCard,
   FileText,
+  FolderOpen,
   Globe,
   Landmark,
   Layers,
   LayoutDashboard,
   LogOut,
+  Mail,
   MessageSquare,
   Presentation,
   Receipt,
@@ -48,6 +51,9 @@ const NAV_ITEMS: { id: ViewTab; label: string; icon: React.ComponentType<{ class
   { id: 'bank_debit', label: 'Makato ya Benki (API)', icon: CreditCard },
   { id: 'slides', label: 'Ripoti za Google Slides', icon: Presentation },
   { id: 'google_forms', label: 'Google Forms', icon: ClipboardList },
+  { id: 'drive_picker', label: 'Google Picker (Drive)', icon: FolderOpen },
+  { id: 'gmail', label: 'Gmail (Barua Pepe)', icon: Mail },
+  { id: 'contacts', label: 'Google Contacts', icon: BookUser },
   { id: 'messaging', label: 'Ujumbe (WhatsApp)', icon: MessageSquare },
   { id: 'calculator', label: 'Kikokotoo cha Mkopo', icon: Calculator },
   { id: 'contract', label: 'Mkataba wa Mkopo', icon: FileText },
@@ -164,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:block shrink-0 border-r border-slate-800 no-print">
+      <aside className="relative z-20 hidden lg:block shrink-0 border-r border-slate-800 no-print">
         {navContent}
       </aside>
 
