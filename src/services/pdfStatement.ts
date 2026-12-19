@@ -18,7 +18,10 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
-import { getPdfImageFormatFromDataUrl } from '../utils/companyLogo';
+import {
+  getPdfImageFormatFromDataUrl,
+  resolveEffectivePdfLogoDataUrl,
+} from '../utils/companyLogo';
 
 type DocWithAutoTable = jsPDF & {
   lastAutoTable?: { finalY: number };
@@ -309,12 +312,13 @@ export interface CustomerStatementParams {
   company: CompanySettings;
 }
 
-export function downloadCustomerStatementPdf({
+export async function downloadCustomerStatementPdf({
   customer,
   loans,
   repayments,
   company,
-}: CustomerStatementParams): void {
+}: CustomerStatementParams): Promise<void> {
+  const effectivePdfLogo = await resolveEffectivePdfLogoDataUrl(company.logoDataUrl);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as DocWithAutoTable;
   const pageWidth = doc.internal.pageSize.getWidth();
   const today = todayISO();
@@ -336,7 +340,7 @@ export function downloadCustomerStatementPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 32, 'F');
 
-  const hasLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 14, 5, 22, 22, true);
+  const hasLogo = drawCompanyLogoPdf(doc, effectivePdfLogo || undefined, 14, 5, 22, 22, true);
   const headerTextX = hasLogo ? 40 : 14;
 
   doc.setFont('helvetica', 'bold');
@@ -651,12 +655,13 @@ export interface AllCustomersReportParams {
   searchTerm?: string;
 }
 
-export function downloadAllCustomersReportPdf({
+export async function downloadAllCustomersReportPdf({
   rows,
   company,
   filterLabel,
   searchTerm,
-}: AllCustomersReportParams): void {
+}: AllCustomersReportParams): Promise<void> {
+  const effectivePdfLogo = await resolveEffectivePdfLogoDataUrl(company.logoDataUrl);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as DocWithAutoTable;
   const pageWidth = doc.internal.pageSize.getWidth();
   const today = todayISO();
@@ -673,7 +678,15 @@ export function downloadAllCustomersReportPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 28, 'F');
 
-  const hasAllReportLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 14, 4, 20, 20, true);
+  const hasAllReportLogo = drawCompanyLogoPdf(
+    doc,
+    effectivePdfLogo || undefined,
+    14,
+    4,
+    20,
+    20,
+    true,
+  );
   const allReportTextX = hasAllReportLogo ? 38 : 14;
 
   doc.setFont('helvetica', 'bold');
@@ -949,12 +962,13 @@ export interface ReceiptPdfParams {
   company: CompanySettings;
 }
 
-export function downloadReceiptPdf({
+export async function downloadReceiptPdf({
   repayment,
   loan,
   customer,
   company,
-}: ReceiptPdfParams): void {
+}: ReceiptPdfParams): Promise<void> {
+  const effectivePdfLogo = await resolveEffectivePdfLogoDataUrl(company.logoDataUrl);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' }) as DocWithAutoTable;
   const pageWidth = doc.internal.pageSize.getWidth();
   const totalPaidNow = getLoanPaidTotal(loan);
@@ -963,7 +977,15 @@ export function downloadReceiptPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 35, 'F');
 
-  const hasReceiptLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 10, 7, 20, 20, true);
+  const hasReceiptLogo = drawCompanyLogoPdf(
+    doc,
+    effectivePdfLogo || undefined,
+    10,
+    7,
+    20,
+    20,
+    true,
+  );
   const receiptCenterX = hasReceiptLogo ? (32 + (pageWidth - 10)) / 2 : pageWidth / 2;
   const receiptMaxW = hasReceiptLogo ? pageWidth - 44 : pageWidth - 16;
 
@@ -1111,12 +1133,13 @@ export interface ContractPdfParams {
   options?: ContractOptions;
 }
 
-export function downloadLoanContractPdf({
+export async function downloadLoanContractPdf({
   loan,
   customer,
   company,
   options,
-}: ContractPdfParams): void {
+}: ContractPdfParams): Promise<void> {
+  const effectivePdfLogo = await resolveEffectivePdfLogoDataUrl(company.logoDataUrl);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as DocWithAutoTable;
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -1490,7 +1513,7 @@ export function downloadLoanContractPdf({
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
-    drawCompanyLogoPdf(doc, company.logoDataUrl, margin, 4.5, 26, 10.5, false);
+    drawCompanyLogoPdf(doc, effectivePdfLogo || undefined, margin, 3.8, 11.5, 11.5, false);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);

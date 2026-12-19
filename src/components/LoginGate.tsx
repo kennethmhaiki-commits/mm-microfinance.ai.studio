@@ -40,8 +40,9 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
-import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
 import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { FallingBanknotesBg } from './FallingBanknotesBg';
 import { IdAttachmentField } from './IdAttachmentControls';
 
@@ -360,19 +361,22 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
   return (
     <div className="relative overflow-x-hidden min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 sm:p-6">
+      <CompanyLogoWatermark
+        logoDataUrl={company.logoDataUrl}
+        companyName={company.companyName}
+        variant="login"
+      />
       <FallingBanknotesBg variant="login" />
 
       {/* Calm, steady welcome header */}
       <div className="relative z-10 mb-5 text-center max-w-xl px-4">
-        {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
-          <div className="w-20 h-20 mx-auto mb-3.5 rounded-2xl bg-white border border-slate-200 p-2 shadow-xl flex items-center justify-center overflow-hidden">
-            <img
-              src={company.logoDataUrl}
-              alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
-              className="max-w-full max-h-full object-contain"
-            />
-          </div>
-        )}
+        <div className="w-24 h-24 mx-auto mb-3.5 rounded-full bg-white p-1 shadow-xl ring-2 ring-amber-400/60 flex items-center justify-center overflow-hidden">
+          <img
+            src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+            alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
+            className="w-full h-full object-contain rounded-full"
+          />
+        </div>
         <div className="text-xl sm:text-2xl font-bold tracking-tight text-white">
           KARIBU {company.companyName || 'MM-MICROFINANCE'}
         </div>
@@ -393,19 +397,13 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         <div className="p-6 pb-5 border-b border-slate-200 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              {isSafeCompanyLogoDataUrl(company.logoDataUrl) ? (
-                <div className="w-11 h-11 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                  <img
-                    src={company.logoDataUrl}
-                    alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
-                    className="max-w-full max-h-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-10 h-10 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
-                </div>
-              )}
+              <div className="w-12 h-12 rounded-full bg-white border border-slate-200 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+                <img
+                  src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+                  alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
+                  className="w-full h-full object-contain rounded-full"
+                />
+              </div>
               <div>
                 <h1 className="text-lg font-bold tracking-tight text-slate-900">
                   {company.companyName || 'MM-MICROFINANCE'}

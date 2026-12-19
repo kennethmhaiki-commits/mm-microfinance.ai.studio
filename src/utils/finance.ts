@@ -12,7 +12,7 @@ import {
   RepaymentReminderQueueItem,
   TomorrowReminderItem,
 } from '../types';
-import { isSafeCompanyLogoDataUrl } from './companyLogo';
+import { getEffectiveExportLogoSrc } from './companyLogo';
 
 export function todayISO(): string {
   const now = new Date();
@@ -925,10 +925,8 @@ export function buildSwahiliContractHtml(
   </div>`
       : '';
 
-  const safeLogoDataUrl = isSafeCompanyLogoDataUrl(company.logoDataUrl) ? company.logoDataUrl : '';
-  const logoHeaderHtml = safeLogoDataUrl
-    ? `<img src="${safeLogoDataUrl}" alt="Logo ya ${safeCompanyName}" style="max-height:46px;max-width:150px;object-fit:contain;" />`
-    : '<span></span>';
+  const safeLogoSrc = getEffectiveExportLogoSrc(company.logoDataUrl);
+  const logoHeaderHtml = `<img src="${safeLogoSrc}" alt="Logo ya ${safeCompanyName}" style="height:48px;width:48px;object-fit:contain;border-radius:50%;background:#ffffff;padding:2px;border:1px solid #e2e8f0;" />`;
 
   return `<!doctype html>
 <html lang="sw">
@@ -1137,10 +1135,8 @@ export function buildReceiptHtml(
   const safeChannelDetail = repayment.channelDetail ? ` (${escapeHtml(repayment.channelDetail)})` : '';
   const safeMethodLabel = escapeHtml(getPaymentMethodLabel(repayment.paymentMethod));
   const safeChannelsNote = company.paymentChannelsNote ? escapeHtml(company.paymentChannelsNote) : '';
-  const safeLogoDataUrl = isSafeCompanyLogoDataUrl(company.logoDataUrl) ? company.logoDataUrl : '';
-  const receiptLogoHtml = safeLogoDataUrl
-    ? `<img src="${safeLogoDataUrl}" alt="Logo ya ${safeCompanyName}" style="display:block;margin:0 auto 8px;max-height:56px;max-width:160px;object-fit:contain;" />`
-    : '';
+  const safeLogoSrc = getEffectiveExportLogoSrc(company.logoDataUrl);
+  const receiptLogoHtml = `<img src="${safeLogoSrc}" alt="Logo ya ${safeCompanyName}" style="display:block;margin:0 auto 8px;height:68px;width:68px;object-fit:contain;border-radius:50%;background:#ffffff;padding:2px;border:1px solid #e2e8f0;" />`;
 
   return `<!doctype html>
 <html lang="sw">

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuthSession, ViewTab } from '../types';
-import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
 import { hasTabAccess } from '../utils/permissions';
 
 interface SidebarProps {
@@ -84,21 +84,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const visibleNavItems = NAV_ITEMS.filter((item) => hasTabAccess(session, item.id));
-  const hasLogo = isSafeCompanyLogoDataUrl(logoDataUrl);
+  const effectiveLogoSrc = getEffectiveCompanyLogoSrc(logoDataUrl);
 
   const navContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64">
       <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-slate-800">
         <div className="flex items-center gap-3 min-w-0">
-          {hasLogo && (
-            <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
-              <img
-                src={logoDataUrl}
-                alt={`Logo ya ${companyName || 'Kampuni'}`}
-                className="max-w-full max-h-full object-contain"
-              />
-            </div>
-          )}
+          <div className="w-11 h-11 rounded-full bg-white p-0.5 ring-2 ring-amber-400/50 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+            <img
+              src={effectiveLogoSrc}
+              alt={`Logo ya ${companyName || 'MM-MICROFINANCE'}`}
+              className="w-full h-full object-contain rounded-full"
+            />
+          </div>
           <div className="min-w-0">
             <div className="text-base font-bold tracking-tight text-white truncate">
               {companyName || 'MM-MICROFINANCE'}

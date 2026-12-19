@@ -13,7 +13,11 @@ import {
 } from 'lucide-react';
 import { formatFirestoreErrorForUser } from '../services/dataStore';
 import { CompanySettings } from '../types';
-import { isSafeCompanyLogoDataUrl, processCompanyLogoFile } from '../utils/companyLogo';
+import {
+  getEffectiveCompanyLogoSrc,
+  isSafeCompanyLogoDataUrl,
+  processCompanyLogoFile,
+} from '../utils/companyLogo';
 import {
   getOfficialApplyUrl,
   OFFICIAL_COMPANY_EMAIL,
@@ -261,16 +265,12 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
         <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
-              <div className="w-20 h-20 rounded-xl bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-1.5 shrink-0">
-                {hasValidLogo ? (
-                  <img
-                    src={form.logoDataUrl}
-                    alt={`Logo ya ${form.companyName || 'Kampuni'}`}
-                    className="max-w-full max-h-full object-contain"
-                  />
-                ) : (
-                  <Building2 className="w-8 h-8 text-slate-400" />
-                )}
+              <div className="w-20 h-20 rounded-full bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-0.5 shrink-0 shadow-sm">
+                <img
+                  src={getEffectiveCompanyLogoSrc(form.logoDataUrl)}
+                  alt={`Logo ya ${form.companyName || 'MM-MICROFINANCE'}`}
+                  className="w-full h-full object-contain rounded-full"
+                />
               </div>
 
               <div className="min-w-0 space-y-1">
@@ -280,9 +280,13 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Pakia picha ya logo (PNG, JPG, WEBP au SVG — isizidi 5MB). Inahifadhiwa moja kwa moja na kuonekana kwenye kichwa cha mfumo, ukurasa wa kuingia, risiti, mikataba na ripoti za PDF.
                 </p>
-                {hasValidLogo && form.logoName && (
+                {hasValidLogo && form.logoName ? (
                   <div className="text-[11px] font-medium text-emerald-700 truncate">
                     Faili: {form.logoName}
+                  </div>
+                ) : (
+                  <div className="text-[11px] font-medium text-emerald-700">
+                    Inatumia Logo Rasmi ya MM-MICROFINANCE
                   </div>
                 )}
               </div>

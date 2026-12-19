@@ -1,5 +1,8 @@
 import { readFileAsDataUrl } from './idAttachment';
 
+export const DEFAULT_COMPANY_LOGO_PATH = '/assets/aistudio/1797602568465_9ae3b1c0.jpg';
+export const DEFAULT_COMPANY_LOGO_NAME = 'MM-MICROFINANCE-Logo.jpg';
+
 const MAX_LOGO_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_LOGO_DATA_URL_LEN = 110_000;
 
@@ -9,6 +12,9 @@ export interface ProcessedCompanyLogo {
   approxKb: number;
 }
 
+let cachedDefaultLogoDataUrl: string | null = null;
+let defaultLogoLoadPromise: Promise<string | null> | null = null;
+
 export function isSafeCompanyLogoDataUrl(url?: string): boolean {
   if (!url || typeof url !== 'string' || url.length > 200_000) return false;
   return (
@@ -16,6 +22,112 @@ export function isSafeCompanyLogoDataUrl(url?: string): boolean {
     url.startsWith('data:image/jpeg;base64,') ||
     url.startsWith('data:image/webp;base64,')
   );
+}
+
+/**
+ * Returns the custom uploaded logo data URL when valid, otherwise falls back
+ * to the bundled official MM Microfinance logo path for immediate UI display.
+ */
+export function getEffectiveCompanyLogoSrc(logoDataUrl?: string): string {
+  if (isSafeCompanyLogoDataUrl(logoDataUrl) && logoDataUrl) {
+    return logoDataUrl;
+  }
+  return DEFAULT_COMPANY_LOGO_PATH;
+}
+
+export function getCachedDefaultCompanyLogoDataUrl(): string | null {
+  return cachedDefaultLogoDataUrl;
+}
+
+/**
+ * Preloads the official default logo as a compact JPEG data URL so jsPDF
+ * documents and standalone downloaded HTML files always embed the logo reliably.
+ */
+export function preloadDefaultCompanyLogoDataUrl(): Promise<string | null> {
+  if (cachedDefaultLogoDataUrl) {
+    return Promise.resolve(cachedDefaultLogoDataUrl);
+  }
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (defaultLogoLoadPromise) {
+    return defaultLogoLoadPromise;
+  }
+  defaultLogoLoadPromise = new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 360;
+        const srcW = Math.max(1, img.naturalWidth || img.width || size);
+        const srcH = Math.max(1, img.naturalHeight || img.height || size);
+        const scale = Math.min(1, size / Math.max(srcW, srcH));
+        const width = Math.max(1, Math.round(srcW * scale));
+        const height = Math.max(1, Math.round(srcH * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        if (isSafeCompanyLogoDataUrl(dataUrl)) {
+          cachedDefaultLogoDataUrl = dataUrl;
+          resolve(dataUrl);
+          return;
+        }
+        resolve(null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      defaultLogoLoadPromise = null;
+      resolve(null);
+    };
+    img.src = DEFAULT_COMPANY_LOGO_PATH;
+  });
+  return defaultLogoLoadPromise;
+}
+
+/**
+ * Resolves a safe PNG/JPEG data URL for jsPDF rendering, always falling back
+ * to the bundled official MM Microfinance logo when no custom logo is stored.
+ */
+export async function resolveEffectivePdfLogoDataUrl(
+  logoDataUrl?: string,
+): Promise<string | null> {
+  if (getPdfImageFormatFromDataUrl(logoDataUrl) && logoDataUrl) {
+    return logoDataUrl;
+  }
+  return preloadDefaultCompanyLogoDataUrl();
+}
+
+/**
+ * Returns an image src suitable for downloaded standalone HTML receipts and
+ * contracts (embedded data URL when available, or full URL fallback).
+ */
+export function getEffectiveExportLogoSrc(logoDataUrl?: string): string {
+  if (isSafeCompanyLogoDataUrl(logoDataUrl) && logoDataUrl) {
+    return logoDataUrl;
+  }
+  if (cachedDefaultLogoDataUrl) {
+    return cachedDefaultLogoDataUrl;
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${DEFAULT_COMPANY_LOGO_PATH}`;
+  }
+  return DEFAULT_COMPANY_LOGO_PATH;
+}
+
+if (typeof window !== 'undefined') {
+  void preloadDefaultCompanyLogoDataUrl();
 }
 
 export function getPdfImageFormatFromDataUrl(url?: string): 'PNG' | 'JPEG' | null {

@@ -38,7 +38,10 @@ import {
   tomorrowISO,
 } from '../utils/finance';
 import { buildMailtoHref, PushPermissionState } from '../services/notifications';
-import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import {
+  getEffectiveCompanyLogoSrc,
+  isSafeCompanyLogoDataUrl,
+} from '../utils/companyLogo';
 import { DashboardTaskInput, DashboardTasksSection } from './DashboardTasksSection';
 import { MonthlyFirestoreSummarySection } from './MonthlyFirestoreSummarySection';
 import { RevenueBarChart } from './RevenueBarChart';
@@ -325,16 +328,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section className="bg-slate-900 border border-slate-800 text-white rounded-2xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-start gap-4 max-w-2xl">
-            <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-1.5 shrink-0 flex items-center justify-center overflow-hidden shadow-sm">
-              {hasLogo ? (
-                <img
-                  src={company.logoDataUrl}
-                  alt={`Logo ya ${company.companyName}`}
-                  className="max-w-full max-h-full object-contain"
-                />
-              ) : (
-                <Building2 className="w-7 h-7 text-slate-400" />
-              )}
+            <div className="w-20 h-20 rounded-full bg-white p-0.5 ring-2 ring-amber-400/70 shrink-0 flex items-center justify-center overflow-hidden shadow-lg">
+              <img
+                src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+                alt={`Logo ya ${company.companyName}`}
+                className="w-full h-full object-contain rounded-full"
+              />
             </div>
             <div className="space-y-2">
               <div className="text-xs font-semibold tracking-wide uppercase text-emerald-300">

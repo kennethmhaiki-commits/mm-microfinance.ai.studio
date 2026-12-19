@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan } from '../types';
 import { downloadLoanContractPdf } from '../services/pdfStatement';
-import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildSwahiliContractHtml,
@@ -247,7 +247,7 @@ export const ContractView: React.FC<ContractViewProps> = ({
   };
 
   const handleDownloadPdf = () => {
-    downloadLoanContractPdf({
+    void downloadLoanContractPdf({
       loan: effectiveLoan,
       customer: effectiveCustomer,
       company,
@@ -715,13 +715,13 @@ export const ContractView: React.FC<ContractViewProps> = ({
             {/* Running Header */}
             <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-300 mb-5">
               <div className="flex items-center gap-2.5 min-w-0">
-                {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+                <div className="w-12 h-12 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
                   <img
-                    src={company.logoDataUrl}
+                    src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
                     alt={`Logo ya ${companyName}`}
-                    className="h-11 max-w-[140px] object-contain shrink-0"
+                    className="w-full h-full object-contain rounded-full"
                   />
-                )}
+                </div>
               </div>
               <div className="text-right text-[11px] text-slate-500">
                 [{companyName}] &nbsp;|&nbsp; Mkataba wa Mkopo (Loan Agreement)

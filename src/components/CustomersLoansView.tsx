@@ -420,7 +420,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                   : filterMode === 'completed'
                     ? 'Waliomaliza'
                     : 'Wote';
-              downloadAllCustomersReportPdf({
+              void downloadAllCustomersReportPdf({
                 rows: customerSummaries,
                 company,
                 filterLabel,
@@ -1083,7 +1083,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            downloadCustomerStatementPdf({
+                            void downloadCustomerStatementPdf({
                               customer: row.customer,
                               loans,
                               repayments,

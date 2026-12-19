@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import { downloadReceiptPdf } from '../services/pdfStatement';
-import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildReceiptHtml,
@@ -97,7 +97,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   const handleDownloadPdf = () => {
-    downloadReceiptPdf({ repayment, loan, customer, company });
+    void downloadReceiptPdf({ repayment, loan, customer, company });
   };
 
   const handleCopyShareText = async () => {
@@ -161,15 +161,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         <div className="p-6 print-only-area" id="printable-receipt">
           <div className="text-center pb-4 border-b border-slate-200 space-y-1">
-            {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
-              <div className="flex justify-center mb-2">
+            <div className="flex justify-center mb-2">
+              <div className="w-20 h-20 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center overflow-hidden shadow-sm">
                 <img
-                  src={company.logoDataUrl}
+                  src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
                   alt={`Logo ya ${company.companyName}`}
-                  className="h-14 max-w-[160px] object-contain"
+                  className="w-full h-full object-contain rounded-full"
                 />
               </div>
-            )}
+            </div>
             <h2 className="text-lg font-bold text-slate-900">{company.companyName}</h2>
             {company.contractOrgName && (
               <div className="text-xs font-semibold text-slate-700">

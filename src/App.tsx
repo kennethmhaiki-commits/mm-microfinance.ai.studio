@@ -5,6 +5,7 @@ import { ApplicationsView } from './components/ApplicationsView';
 import { BankDirectDebitView } from './components/BankDirectDebitView';
 import { CalculatorView } from './components/CalculatorView';
 import { CollectionsReceiptsView } from './components/CollectionsReceiptsView';
+import { CompanyLogoWatermark } from './components/CompanyLogoWatermark';
 import { CompanySettingsView } from './components/CompanySettingsView';
 import { ContractView } from './components/ContractView';
 import { CustomersLoansView } from './components/CustomersLoansView';
@@ -77,7 +78,11 @@ import {
   sendBrowserPushNotification,
 } from './services/notifications';
 import { sendBulkSmsViaApi, sendSmsViaApi } from './services/smsApi';
-import { isSafeCompanyLogoDataUrl, processCompanyLogoFile } from './utils/companyLogo';
+import {
+  getEffectiveCompanyLogoSrc,
+  isSafeCompanyLogoDataUrl,
+  processCompanyLogoFile,
+} from './utils/companyLogo';
 import {
   deleteRepaymentFromCloudSql,
   ensureCloudSqlUserRegistered,
@@ -310,6 +315,7 @@ export default function App() {
         const safeServerLogo = isSafeCompanyLogoDataUrl(branding.logoDataUrl)
           ? branding.logoDataUrl
           : '';
+        const keepLocalLogo = !safeServerLogo && isSafeCompanyLogoDataUrl(prev.logoDataUrl);
         const next: CompanySettings = {
           ...prev,
           companyName: branding.companyName || prev.companyName,
@@ -318,9 +324,29 @@ export default function App() {
           region: branding.region || prev.region,
           phone: branding.phone || prev.phone,
           email: branding.email || prev.email,
-          logoName: safeServerLogo ? branding.logoName || prev.logoName : '',
-          logoDataUrl: safeServerLogo,
+          logoName: safeServerLogo
+            ? branding.logoName || prev.logoName
+            : keepLocalLogo
+              ? prev.logoName
+              : '',
+          logoDataUrl: safeServerLogo
+            ? safeServerLogo
+            : keepLocalLogo
+              ? prev.logoDataUrl
+              : '',
         };
+        if (
+          next.companyName === prev.companyName &&
+          next.contractOrgName === prev.contractOrgName &&
+          next.district === prev.district &&
+          next.region === prev.region &&
+          next.phone === prev.phone &&
+          next.email === prev.email &&
+          next.logoName === prev.logoName &&
+          next.logoDataUrl === prev.logoDataUrl
+        ) {
+          return prev;
+        }
         saveCompanyLocalCache(next);
         return next;
       });
@@ -2327,6 +2353,11 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen flex bg-slate-100 text-slate-900">
+      <CompanyLogoWatermark
+        logoDataUrl={company.logoDataUrl}
+        companyName={company.companyName}
+        variant="system"
+      />
       {activeTab === 'dashboard' && <FallingBanknotesBg variant="dashboard" />}
 
       <Sidebar
@@ -2356,15 +2387,13 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
-              <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
-                <img
-                  src={company.logoDataUrl}
-                  alt={`Logo ya ${company.companyName}`}
-                  className="max-w-full max-h-full object-contain"
-                />
-              </div>
-            )}
+            <div className="w-11 h-11 rounded-full bg-white border border-slate-200 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+                alt={`Logo ya ${company.companyName}`}
+                className="w-full h-full object-contain rounded-full"
+              />
+            </div>
             <div className="min-w-0">
               <div className="text-xs font-medium text-slate-600 truncate">
                 {company.companyName} {company.district || 'TANDAHIMBA'}-
