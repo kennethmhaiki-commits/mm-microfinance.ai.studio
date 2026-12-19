@@ -226,14 +226,14 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
   }, [activeKey, chartData, summary.bestPeriod]);
 
   return (
-    <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
+    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
       {/* Header & Controls */}
-      <div className="px-6 py-4 bg-gradient-to-r from-sky-50/65 via-white/70 to-emerald-50/55 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+      <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
             Ripoti ya Kina ya Mapato (Chati ya Pau)
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Mwenendo wa makusanyo ya Mtaji na Faida (Riba + Adhabu){' '}
             {mode === 'monthly' ? `kwa kila mwezi (${effectiveYear})` : 'kwa kila mwaka'}
           </p>
@@ -310,25 +310,25 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/70">
+      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50">
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">
+          <div className="text-xs font-medium text-slate-600">
             Jumla ya Makusanyo ({mode === 'monthly' ? effectiveYear : 'Miaka Yote'})
           </div>
           <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
             {formatTZS(summary.total)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-0.5 text-xs text-slate-600 font-mono-num">
             Risiti {summary.count}
           </div>
         </div>
 
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">Mtaji Uliokusanywa</div>
+          <div className="text-xs font-medium text-slate-600">Mtaji Uliokusanywa</div>
           <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
             {formatTZS(summary.principal)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-0.5 text-xs text-slate-600 font-mono-num">
             {summary.total > 0
               ? `${Math.round((summary.principal / summary.total) * 100)}% ya makusanyo`
               : '0% ya makusanyo'}
@@ -336,23 +336,23 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
         </div>
 
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">Faida Iliyopatikana (Riba + Adhabu)</div>
-          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-700">
+          <div className="text-xs font-medium text-slate-600">Faida Iliyopatikana (Riba + Adhabu)</div>
+          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-800">
             {formatTZS(summary.profit)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-0.5 text-xs text-slate-600 font-mono-num">
             Riba {formatTZS(summary.interest)} · Adhabu {formatTZS(summary.penalty)}
           </div>
         </div>
 
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">
+          <div className="text-xs font-medium text-slate-600">
             {mode === 'monthly' ? 'Mwezi Wenye Makusanyo Zaidi' : 'Mwaka Wenye Makusanyo Zaidi'}
           </div>
           <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
             {summary.bestPeriod ? summary.bestPeriod.fullLabel : '—'}
           </div>
-          <div className="mt-0.5 text-xs text-emerald-700 font-mono-num font-medium">
+          <div className="mt-0.5 text-xs text-emerald-800 font-mono-num font-medium">
             {summary.bestPeriod ? formatTZS(summary.bestPeriod.total) : 'Hakuna makusanyo bado'}
           </div>
         </div>
@@ -362,18 +362,18 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
       <div className="p-6">
         {/* Legend */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-5 text-xs text-slate-700 font-medium">
             <div className="inline-flex items-center gap-2">
-              <span className="w-3 h-3 rounded-xs bg-blue-700 inline-block" aria-hidden="true" />
+              <span className="w-3 h-3 rounded-xs bg-slate-800 inline-block" aria-hidden="true" />
               <span>Mtaji Uliokusanywa</span>
             </div>
             <div className="inline-flex items-center gap-2">
-              <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" aria-hidden="true" />
+              <span className="w-3 h-3 rounded-xs bg-emerald-700 inline-block" aria-hidden="true" />
               <span>Faida (Riba + Adhabu)</span>
             </div>
           </div>
 
-          <div className="text-xs text-slate-500">
+          <div className="text-xs text-slate-600">
             Bofya au pitisha kishale juu ya pau kuona mchanganuo kamili
           </div>
         </div>
@@ -489,13 +489,13 @@ export const RevenueBarChart: React.FC<RevenueBarChartProps> = ({
                                 <>
                                   {item.profit > 0 && (
                                     <div
-                                      className="w-full bg-emerald-500 group-hover:bg-emerald-400 transition-colors"
+                                      className="w-full bg-emerald-700 group-hover:bg-emerald-600 transition-colors"
                                       style={{ height: `${profitShare}%` }}
                                     />
                                   )}
                                   {item.principal > 0 && (
                                     <div
-                                      className="w-full bg-blue-700 group-hover:bg-blue-600 transition-colors"
+                                      className="w-full bg-slate-800 group-hover:bg-slate-700 transition-colors"
                                       style={{ height: `${principalShare}%` }}
                                     />
                                   )}

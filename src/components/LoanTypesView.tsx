@@ -107,7 +107,7 @@ export const LoanTypesView: React.FC<LoanTypesViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Aina za Mikopo Inayotolewa
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Andika na hariri aina mbalimbali za mikopo pamoja na riba, muda na adhabu zake
           </p>
         </div>
@@ -163,9 +163,9 @@ export const LoanTypesView: React.FC<LoanTypesViewProps> = ({
               )}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="pt-3 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <div className="text-slate-500">Aina ya Riba</div>
+                <div className="text-slate-600">Aina ya Riba</div>
                 <div className="font-medium text-slate-900 mt-0.5">
                   {lt.defaultInterestType === 'fixed_amount'
                     ? `Tsh ${lt.defaultInterestValue}`
@@ -173,20 +173,20 @@ export const LoanTypesView: React.FC<LoanTypesViewProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Makato</div>
+                <div className="text-slate-600">Makato</div>
                 <div className="font-medium text-slate-900 mt-0.5">
                   {getFrequencyLabel(lt.defaultFrequency)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Muda Chaguo</div>
+                <div className="text-slate-600">Muda Chaguo</div>
                 <div className="font-medium text-slate-900 mt-0.5">
                   {lt.defaultDuration} {lt.defaultFrequency === 'weekly' ? 'Wiki' : 'Miezi'}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Adhabu</div>
-                <div className="font-medium text-amber-700 mt-0.5">
+                <div className="text-slate-600">Adhabu</div>
+                <div className="font-medium text-amber-800 mt-0.5">
                   {lt.defaultPenaltyPercent}%
                 </div>
               </div>
@@ -336,7 +336,7 @@ export const LoanTypesView: React.FC<LoanTypesViewProps> = ({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
                 >
                   {saving ? 'Inahifadhi...' : 'Hifadhi Aina ya Mkopo'}
                 </button>

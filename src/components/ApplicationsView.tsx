@@ -103,12 +103,12 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Wateja wa Mtandaoni (Maombi ya Mikopo Online)
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Pitia maombi ya wateja kutoka{' '}
-            <span className="font-semibold text-emerald-700">{OFFICIAL_DOMAIN}</span> (Email rasmi:{' '}
+            <span className="font-semibold text-emerald-800">{OFFICIAL_DOMAIN}</span> (Email rasmi:{' '}
             <a
               href={`mailto:${companyEmail}`}
-              className="font-semibold text-slate-800 hover:text-emerald-700 underline"
+              className="font-semibold text-slate-800 hover:text-emerald-800 underline"
             >
               {companyEmail}
             </a>
@@ -156,7 +156,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
           ))}
         </div>
 
-        <div className="text-xs text-slate-500">
+        <div className="text-xs text-slate-600">
           Jumla ya maombi: <strong className="text-slate-900">{applications.length}</strong>
         </div>
       </div>
@@ -169,14 +169,14 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
             <p className="mt-2 text-sm font-medium text-slate-700">
               Hakuna maombi ya mikopo katika kundi hili.
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-600">
               Nakili link ya maombi hapo juu uwatumie wateja wako kupitia WhatsApp ili waombe online.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Tarehe</th>
                   <th className="text-left px-5 py-3">Mwombaji & Mdhamini</th>
@@ -186,21 +186,21 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                   <th className="text-right px-5 py-3">Hatua</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200">
                 {filtered.map((app) => (
-                  <tr key={app.id} className="hover:bg-slate-50">
+                  <tr key={app.id} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                     <td className="px-5 py-3.5 text-xs text-slate-700 whitespace-nowrap">
                       <div>{formatDateSW(app.submittedDate)}</div>
-                      <div className="font-mono-num text-slate-400 mt-0.5">{app.id.slice(0, 12)}</div>
+                      <div className="font-mono-num text-slate-500 mt-0.5">{app.id.slice(0, 12)}</div>
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="font-semibold text-slate-900">{app.fullName}</div>
-                      <div className="text-xs text-slate-500 font-mono-num">
+                      <div className="text-xs text-slate-600 font-mono-num">
                         {app.phone} · Shahidi: {app.witnessName} ({app.witnessPhone})
                       </div>
                       {app.email && (
-                        <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-                          <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                        <div className="text-xs text-slate-600 mt-0.5 flex items-center gap-1">
+                          <Mail className="w-3 h-3 text-slate-500 shrink-0" />
                           <span>{app.email}</span>
                         </div>
                       )}
@@ -211,11 +211,11 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                         onPreview={() => setIdPreviewTarget(app)}
                       />
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-600">
+                    <td className="px-5 py-3.5 text-xs text-slate-700">
                       <div>
                         {app.street}, {app.district}
                       </div>
-                      <div className="text-slate-500 mt-0.5">
+                      <div className="text-slate-600 mt-0.5">
                         Dhamana: {app.collateral || '-'}
                       </div>
                     </td>
@@ -223,19 +223,19 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                       <div className="font-mono-num font-bold text-slate-900">
                         {formatTZS(app.requestedAmount)}
                       </div>
-                      <div className="text-slate-500">
+                      <div className="text-slate-600">
                         {app.loanTypeName} · {app.durationCount}{' '}
                         {app.frequency === 'weekly' ? 'Wiki' : 'Miezi'} ({getFrequencyLabel(app.frequency)})
                       </div>
                     </td>
                     <td className="px-5 py-3.5">
                       {app.status === 'pending' && (
-                        <span className="text-xs font-semibold text-amber-700">
+                        <span className="text-xs font-semibold text-amber-800">
                           Inasubiri Kupitishwa
                         </span>
                       )}
                       {app.status === 'approved' && (
-                        <span className="text-xs font-semibold text-emerald-700">
+                        <span className="text-xs font-semibold text-emerald-800">
                           Imepitishwa
                         </span>
                       )}
@@ -245,7 +245,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                         </span>
                       )}
                       {app.reviewNote && (
-                        <div className="text-xs text-slate-500 mt-0.5 max-w-[180px] truncate">
+                        <div className="text-xs text-slate-600 mt-0.5 max-w-[180px] truncate">
                           {app.reviewNote}
                         </div>
                       )}
@@ -295,7 +295,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setApproveTarget(app)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               <span>Pitisha</span>
@@ -681,10 +681,10 @@ const ApproveModal: React.FC<{
             />
           </div>
 
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs flex flex-wrap justify-between gap-2">
-            <span>Jumla ya Deni: <strong>{formatTZS(calc.totalPayable)}</strong></span>
-            <span>Rejesho: <strong>{formatTZS(calc.installmentAmount)}</strong></span>
-            <span>Mwisho: <strong>{formatDateSW(calc.endDate)}</strong></span>
+          <div className="p-3 bg-slate-100 border border-slate-300 rounded-lg text-xs text-slate-800 flex flex-wrap justify-between gap-2">
+            <span>Jumla ya Deni: <strong className="text-slate-900">{formatTZS(calc.totalPayable)}</strong></span>
+            <span>Rejesho: <strong className="text-slate-900">{formatTZS(calc.installmentAmount)}</strong></span>
+            <span>Mwisho: <strong className="text-slate-900">{formatDateSW(calc.endDate)}</strong></span>
           </div>
 
           {formError && (
@@ -704,7 +704,7 @@ const ApproveModal: React.FC<{
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
             >
               {saving ? 'Inapitisha...' : 'Thibitisha & Pitisha Mkopo'}
             </button>

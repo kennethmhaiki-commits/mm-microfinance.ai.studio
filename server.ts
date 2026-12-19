@@ -15,7 +15,9 @@ import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
   deleteRepaymentFromSql,
+  getPublicCompanyBrandingFromSql,
   getUserSnapshotFromSql,
+  saveCompanyBrandingToSql,
   syncUserSnapshotToSql,
   type SqlSnapshotPayload,
 } from './src/db/repository.ts';
@@ -831,7 +833,7 @@ async function startServer() {
   await hydrateStaffRecordsFromSql();
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   const CANONICAL_DOMAIN = (process.env.CUSTOM_DOMAIN || 'www.mm-microfinance.co.tz')
     .trim()
@@ -976,6 +978,64 @@ async function startServer() {
       }
     },
   );
+
+  // =========================================================================
+  // Public Company Branding (for Login Dashboard) & Protected Logo Update
+  // =========================================================================
+  app.get('/api/public/branding', async (_req: Request, res: Response) => {
+    try {
+      const branding = await getPublicCompanyBrandingFromSql();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, branding });
+    } catch (error) {
+      console.error('Failed to load public branding:', error);
+      res.json({ ok: true, branding: null });
+    }
+  });
+
+  app.post('/api/company/branding', async (req: Request, res: Response) => {
+    if (!requireAuthAndPermission(req, res, 'manage_company_settings')) return;
+    if (!(process.env.SQL_HOST || '').trim()) {
+      res.json({ ok: true, persisted: false, branding: null });
+      return;
+    }
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawLogo = typeof body.logoDataUrl === 'string' ? body.logoDataUrl.trim() : '';
+      if (
+        rawLogo &&
+        (rawLogo.length > 200_000 ||
+          !(
+            rawLogo.startsWith('data:image/png;base64,') ||
+            rawLogo.startsWith('data:image/jpeg;base64,') ||
+            rawLogo.startsWith('data:image/webp;base64,')
+          ))
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: 'Muundo wa logo si sahihi au picha ni kubwa sana. Tumia PNG, JPG au WEBP.',
+        });
+        return;
+      }
+      const branding = await saveCompanyBrandingToSql({
+        companyName: body.companyName,
+        contractOrgName: body.contractOrgName,
+        district: body.district,
+        region: body.region,
+        phone: body.phone,
+        email: body.email,
+        logoName: body.logoName,
+        logoDataUrl: rawLogo,
+      });
+      res.json({ ok: true, persisted: true, branding });
+    } catch (error) {
+      console.error('Failed to save company branding:', error);
+      res.status(500).json({
+        ok: false,
+        error: 'Imeshindwa kuhifadhi logo kwenye hifadhidata ya seva.',
+      });
+    }
+  });
 
   // =========================================================================
   // Auth & Staff Management Endpoints

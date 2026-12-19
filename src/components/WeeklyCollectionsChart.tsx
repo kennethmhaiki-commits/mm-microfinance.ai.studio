@@ -79,16 +79,16 @@ const WeeklyTooltip: React.FC<CustomTooltipProps> = ({ active, payload }) => {
   const diff = d.thisWeekAmount - d.lastWeekAmount;
 
   return (
-    <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-lg p-3.5 text-xs space-y-2 min-w-[230px]">
-      <div className="font-bold text-slate-900 border-b border-slate-100 pb-1.5">
+    <div className="bg-white border border-slate-200 rounded-xl shadow-lg p-3.5 text-xs space-y-2 min-w-[230px]">
+      <div className="font-bold text-slate-900 border-b border-slate-200 pb-1.5">
         {d.dayFull}
       </div>
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-1.5 text-slate-700">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-700 inline-block" />
           <span>Wiki Hii ({formatDateSW(d.thisWeekDate)})</span>
         </div>
-        <span className="font-mono-num font-bold text-emerald-700">
+        <span className="font-mono-num font-bold text-emerald-800">
           {formatTZS(d.thisWeekAmount)}
         </span>
       </div>
@@ -200,16 +200,16 @@ export const WeeklyCollectionsChart: React.FC<WeeklyCollectionsChartProps> = ({
         : 0;
 
   return (
-    <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
-      <div className="px-6 py-4 bg-gradient-to-r from-emerald-50/70 via-white/70 to-indigo-50/60 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-emerald-700" />
+            <TrendingUp className="w-4 h-4 text-emerald-800" />
             <h2 className="text-base font-semibold text-slate-900">
               Mwenendo wa Marejesho: Wiki Hii vs Wiki Iliyopita
             </h2>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Wiki hii ({formatDateSW(bounds.weekStart)} – {formatDateSW(bounds.weekEnd)}) kulinganisha na wiki iliyopita ({formatDateSW(lastWeekStart)} – {formatDateSW(lastWeekEnd)})
           </p>
         </div>
@@ -261,23 +261,23 @@ export const WeeklyCollectionsChart: React.FC<WeeklyCollectionsChartProps> = ({
       </div>
 
       {/* Comparison KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/70">
+      <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 border-b border-slate-200 bg-slate-50">
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">Makusanyo Wiki Hii</div>
-          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-700">
+          <div className="text-xs font-medium text-slate-600">Makusanyo Wiki Hii</div>
+          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-800">
             {formatTZS(thisWeekTotal)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-0.5 text-xs text-slate-600 font-mono-num">
             Risiti {thisWeekCount}
           </div>
         </div>
 
         <div className="px-6 py-3.5">
-          <div className="text-xs text-slate-500">Makusanyo Wiki Iliyopita</div>
-          <div className="mt-1 text-lg font-bold font-mono-num text-indigo-700">
+          <div className="text-xs font-medium text-slate-600">Makusanyo Wiki Iliyopita</div>
+          <div className="mt-1 text-lg font-bold font-mono-num text-slate-800">
             {formatTZS(lastWeekTotal)}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-0.5 text-xs text-slate-600 font-mono-num">
             Risiti {lastWeekCount}
           </div>
         </div>

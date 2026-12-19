@@ -67,6 +67,16 @@
           "maxLength": 300,
           "description": "Payment account numbers and mobile money instructions."
         },
+        "logoName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Original filename of the uploaded company logo."
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "Sanitized base64 data URL (PNG/JPEG/WEBP) for the company logo."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -35,6 +35,8 @@ export const companySettings = pgTable('company_settings', {
   lenderWitnessName: text('lender_witness_name').default('').notNull(),
   defaultPenaltyPercent: doublePrecision('default_penalty_percent').default(5).notNull(),
   paymentChannelsNote: text('payment_channels_note').default('').notNull(),
+  logoName: text('logo_name').default('').notNull(),
+  logoDataUrl: text('logo_data_url').default('').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

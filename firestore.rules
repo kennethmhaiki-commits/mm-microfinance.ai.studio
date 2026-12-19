@@ -49,7 +49,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'companyName', 'contractOrgName', 'district', 'region', 'phone', 'email',
-          'lenderName', 'lenderWitnessName', 'defaultPenaltyPercent', 'paymentChannelsNote', 'createdAt', 'updatedAt'
+          'lenderName', 'lenderWitnessName', 'defaultPenaltyPercent', 'paymentChannelsNote',
+          'logoName', 'logoDataUrl', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
@@ -63,6 +64,8 @@ service cloud.firestore {
         && isNonEmptyStr(data.lenderWitnessName, 2, 120)
         && isNonNegNum(data.defaultPenaltyPercent) && data.defaultPenaltyPercent <= 100
         && isOptStr(data, 'paymentChannelsNote', 300)
+        && isOptStr(data, 'logoName', 160)
+        && isOptStr(data, 'logoDataUrl', 200000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -376,7 +379,8 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'companyName', 'contractOrgName', 'district', 'region', 'phone', 'email',
-            'lenderName', 'lenderWitnessName', 'defaultPenaltyPercent', 'paymentChannelsNote', 'updatedAt'
+            'lenderName', 'lenderWitnessName', 'defaultPenaltyPercent', 'paymentChannelsNote',
+            'logoName', 'logoDataUrl', 'updatedAt'
           ])
         );
       allow delete: if isValidId(settingId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());

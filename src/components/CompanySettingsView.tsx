@@ -1,7 +1,19 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Globe, RefreshCw, Server, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Building2,
+  Check,
+  CheckCircle2,
+  Copy,
+  Globe,
+  ImagePlus,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { formatFirestoreErrorForUser } from '../services/dataStore';
 import { CompanySettings } from '../types';
+import { isSafeCompanyLogoDataUrl, processCompanyLogoFile } from '../utils/companyLogo';
 import {
   getOfficialApplyUrl,
   OFFICIAL_COMPANY_EMAIL,
@@ -45,6 +57,10 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [logoProcessing, setLogoProcessing] = useState(false);
+  const [logoError, setLogoError] = useState('');
+  const [logoInfo, setLogoInfo] = useState('');
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [domainStatus, setDomainStatus] = useState<DomainStatusResponse | null>(null);
   const [checkingDomain, setCheckingDomain] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -64,13 +80,112 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
     }
   }, []);
 
+  const lastCompanySignatureRef = useRef<string>('');
+
   useEffect(() => {
-    setForm({ ...company });
+    const sig = JSON.stringify({
+      id: company.id,
+      companyName: company.companyName,
+      contractOrgName: company.contractOrgName,
+      district: company.district,
+      region: company.region || '',
+      phone: company.phone,
+      email: company.email || '',
+      lenderName: company.lenderName,
+      lenderWitnessName: company.lenderWitnessName,
+      defaultPenaltyPercent: company.defaultPenaltyPercent,
+      paymentChannelsNote: company.paymentChannelsNote || '',
+      logoName: company.logoName || '',
+      logoDataUrl: company.logoDataUrl || '',
+    });
+    if (lastCompanySignatureRef.current !== sig) {
+      lastCompanySignatureRef.current = sig;
+      setForm({ ...company });
+    }
   }, [company]);
 
   useEffect(() => {
     void checkDomainStatus();
   }, [checkDomainStatus]);
+
+  const buildSanitizedCompanyPayload = (source: CompanySettings): CompanySettings => {
+    const safeLogoUrl = isSafeCompanyLogoDataUrl(source.logoDataUrl)
+      ? source.logoDataUrl
+      : '';
+    return {
+      ...source,
+      companyName: source.companyName.trim() || company.companyName || 'MM-MICROFINANCE',
+      contractOrgName:
+        source.contractOrgName.trim() ||
+        company.contractOrgName ||
+        'MHAIKI_ONLINE_MICRO-CREDIT',
+      district: source.district.trim() || company.district || 'TANDAHIMBA',
+      region: (source.region || '').trim(),
+      phone: source.phone.trim() || company.phone || '0627583847',
+      email: (source.email || '').trim(),
+      lenderName: source.lenderName.trim() || company.lenderName || 'Mwanaharusi Said Mzee',
+      lenderWitnessName:
+        source.lenderWitnessName.trim() || company.lenderWitnessName || 'Kenneth Mhaiki',
+      paymentChannelsNote: (source.paymentChannelsNote || '').trim(),
+      logoName: safeLogoUrl ? (source.logoName || '').trim().slice(0, 160) : '',
+      logoDataUrl: safeLogoUrl,
+    };
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLogoError('');
+    setLogoInfo('');
+    setErrorMsg('');
+    setLogoProcessing(true);
+    try {
+      const processed = await processCompanyLogoFile(file);
+      const nextForm: CompanySettings = {
+        ...form,
+        logoName: processed.fileName,
+        logoDataUrl: processed.dataUrl,
+      };
+      setForm(nextForm);
+
+      const sanitized = buildSanitizedCompanyPayload(nextForm);
+      await onSave(sanitized);
+      setLogoInfo(
+        `Logo "${processed.fileName}" (${processed.approxKb} KB) imepakiwa na kuhifadhiwa kikamilifu!`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : formatFirestoreErrorForUser(err);
+      setLogoError(msg || 'Imeshindwa kupakia au kuhifadhi picha ya logo.');
+    } finally {
+      setLogoProcessing(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setLogoError('');
+    setLogoInfo('');
+    setErrorMsg('');
+    setLogoProcessing(true);
+    try {
+      const nextForm: CompanySettings = {
+        ...form,
+        logoName: '',
+        logoDataUrl: '',
+      };
+      setForm(nextForm);
+      await onSave(buildSanitizedCompanyPayload(nextForm));
+      setLogoInfo('Logo imeondolewa na mabadiliko yamehifadhiwa.');
+    } catch (err) {
+      setLogoError(formatFirestoreErrorForUser(err));
+    } finally {
+      setLogoProcessing(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,6 +210,10 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
       return;
     }
 
+    const safeLogoUrl = isSafeCompanyLogoDataUrl(form.logoDataUrl)
+      ? form.logoDataUrl
+      : '';
+
     setSaving(true);
     try {
       await onSave({
@@ -108,7 +227,10 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
         lenderName: form.lenderName.trim(),
         lenderWitnessName: form.lenderWitnessName.trim(),
         paymentChannelsNote: (form.paymentChannelsNote || '').trim(),
+        logoName: safeLogoUrl ? (form.logoName || '').trim().slice(0, 160) : '',
+        logoDataUrl: safeLogoUrl,
       });
+      setLogoInfo('');
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 3000);
     } catch (err) {
@@ -117,6 +239,8 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
       setSaving(false);
     }
   };
+
+  const hasValidLogo = isSafeCompanyLogoDataUrl(form.logoDataUrl);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -133,6 +257,88 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
         onSubmit={handleSubmit}
         className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
       >
+        {/* Company Logo Uploader */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-20 h-20 rounded-xl bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-1.5 shrink-0">
+                {hasValidLogo ? (
+                  <img
+                    src={form.logoDataUrl}
+                    alt={`Logo ya ${form.companyName || 'Kampuni'}`}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                ) : (
+                  <Building2 className="w-8 h-8 text-slate-400" />
+                )}
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <div className="text-sm font-semibold text-slate-900">
+                  Logo ya Kampuni
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Pakia picha ya logo (PNG, JPG, WEBP au SVG — isizidi 5MB). Inahifadhiwa moja kwa moja na kuonekana kwenye kichwa cha mfumo, ukurasa wa kuingia, risiti, mikataba na ripoti za PDF.
+                </p>
+                {hasValidLogo && form.logoName && (
+                  <div className="text-[11px] font-medium text-emerald-700 truncate">
+                    Faili: {form.logoName}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/*,.png,.jpg,.jpeg,.webp,.svg"
+                onChange={(e) => void handleLogoFileChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={logoProcessing || saving}
+                onClick={() => logoInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60 whitespace-nowrap"
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>
+                  {logoProcessing
+                    ? 'Inapakia na kuhifadhi...'
+                    : hasValidLogo
+                      ? 'Badilisha Logo'
+                      : 'Pakia Logo'}
+                </span>
+              </button>
+
+              {hasValidLogo && (
+                <button
+                  type="button"
+                  disabled={logoProcessing || saving}
+                  onClick={() => void handleRemoveLogo()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Ondoa</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {logoError && (
+            <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+              {logoError}
+            </div>
+          )}
+
+          {logoInfo && (
+            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-800">
+              {logoInfo}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">

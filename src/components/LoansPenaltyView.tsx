@@ -62,7 +62,7 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Mikopo Inayoendelea, Tarehe za Mwisho & Adhabu
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Fuatilia mikopo inayoendelea, tarehe za kuchukua na kumaliza, na weka adhabu kwa waliochelewa
           </p>
         </div>
@@ -110,7 +110,7 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Mteja & Aina</th>
                   <th className="text-left px-5 py-3">Mwanzo — Mwisho</th>
@@ -122,7 +122,7 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
                   <th className="text-right px-5 py-3">Vitendo</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200">
                 {filteredLoans.map((loan) => {
                   const cust = customers.find((c) => c.id === loan.customerId);
                   const paid = getLoanPaidTotal(loan);
@@ -132,12 +132,12 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
                     (loan.status !== 'completed' && loan.endDate < today);
 
                   return (
-                    <tr key={loan.id} className="hover:bg-slate-50">
+                    <tr key={loan.id} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                       <td className="px-5 py-3.5">
                         <div className="font-semibold text-slate-900">
                           {cust?.fullName || 'Mteja'}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs text-slate-600">
                           {loan.loanTypeName} · {loan.durationCount}{' '}
                           {loan.frequency === 'weekly' ? 'Wiki' : 'Miezi'} ({getFrequencyLabel(loan.frequency)})
                         </div>
@@ -152,17 +152,17 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
                         <div className="font-mono-num font-semibold text-slate-900">
                           {formatTZS(loan.principal)}
                         </div>
-                        <div className="font-mono-num text-emerald-700">
+                        <div className="font-mono-num text-emerald-800">
                           +{formatTZS(loan.totalInterest)} riba
                         </div>
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs">
-                        <div className="font-mono-num font-medium text-amber-700">
+                        <div className="font-mono-num font-medium text-amber-800">
                           {formatTZS(loan.penaltyApplied || 0)}
                         </div>
-                        <div className="text-slate-500">({loan.penaltyPercent}%)</div>
+                        <div className="text-slate-600">({loan.penaltyPercent}%)</div>
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono-num text-emerald-700">
+                      <td className="px-5 py-3.5 text-right font-mono-num font-medium text-emerald-800">
                         {formatTZS(paid)}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono-num font-bold text-slate-900">
@@ -170,7 +170,7 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
                       </td>
                       <td className="px-5 py-3.5">
                         {loan.status === 'completed' ? (
-                          <span className="text-xs font-semibold text-emerald-700">
+                          <span className="text-xs font-semibold text-emerald-800">
                             Imekamilika
                           </span>
                         ) : overdue ? (
@@ -190,7 +190,7 @@ export const LoansPenaltyView: React.FC<LoansPenaltyViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onOpenRepay(loan)}
-                                className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                                className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                               >
                                 Lipa
                               </button>
@@ -363,7 +363,7 @@ const PenaltyModal: React.FC<{
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700"
+              className="px-4 py-2 text-xs font-semibold text-white bg-amber-700 rounded-lg hover:bg-amber-800"
             >
               {saving ? 'Inahifadhi...' : 'Ongeza Adhabu Kwenye Deni'}
             </button>

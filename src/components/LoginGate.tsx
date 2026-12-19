@@ -40,6 +40,7 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
 import { FallingBanknotesBg } from './FallingBanknotesBg';
 import { IdAttachmentField } from './IdAttachmentControls';
@@ -71,24 +72,6 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   const [portalMode, setPortalMode] = useState<'login' | 'apply'>(
     initialApplyMode ? 'apply' : 'login',
   );
-  const [tick, setTick] = useState(0);
-
-  React.useEffect(() => {
-    const timer = window.setInterval(() => {
-      setTick((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const BG_PALETTES = [
-    { bg: 'bg-slate-900', accent: 'bg-emerald-600', textAccent: 'text-emerald-200' },
-    { bg: 'bg-emerald-950', accent: 'bg-teal-600', textAccent: 'text-teal-200' },
-    { bg: 'bg-blue-950', accent: 'bg-sky-600', textAccent: 'text-sky-200' },
-    { bg: 'bg-teal-950', accent: 'bg-emerald-500', textAccent: 'text-emerald-100' },
-    { bg: 'bg-indigo-950', accent: 'bg-indigo-600', textAccent: 'text-indigo-200' },
-  ];
-  const currentPalette = BG_PALETTES[tick % BG_PALETTES.length];
-  const textVisible = tick % 2 === 0;
 
   // Staff / Admin Login State
   const [authStatusLoading, setAuthStatusLoading] = useState(true);
@@ -376,57 +359,58 @@ export const LoginGate: React.FC<LoginGateProps> = ({
   );
 
   return (
-    <div
-      className={`relative overflow-x-hidden min-h-screen ${currentPalette.bg} transition-colors duration-700 flex flex-col items-center justify-center p-4 sm:p-6`}
-    >
+    <div className="relative overflow-x-hidden min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 sm:p-6">
       <FallingBanknotesBg variant="login" />
 
-      {/* Dynamic 1-second fade-in/out welcome banner */}
+      {/* Calm, steady welcome header */}
       <div className="relative z-10 mb-5 text-center max-w-xl px-4">
-        <div
-          className={`transition-all duration-700 ${
-            textVisible ? 'opacity-100 translate-y-0' : 'opacity-10 translate-y-1.5'
-          }`}
-        >
-          <div className={`text-xl sm:text-2xl font-bold tracking-tight text-white drop-shadow-sm`}>
-            KARIBU {company.companyName || 'MM-MICROFINANCE'}
+        {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+          <div className="w-20 h-20 mx-auto mb-3.5 rounded-2xl bg-white border border-slate-200 p-2 shadow-xl flex items-center justify-center overflow-hidden">
+            <img
+              src={company.logoDataUrl}
+              alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
+              className="max-w-full max-h-full object-contain"
+            />
           </div>
-          <div className={`text-xs sm:text-sm mt-1 ${currentPalette.textAccent} drop-shadow-sm`}>
-            Huduma Bora za Mikopo ya Haraka, Salama na Marejesho Rahisi
-          </div>
-          <div className="text-[11px] sm:text-xs font-semibold tracking-wide text-white/90 mt-1 drop-shadow-sm">
-            {fullCompanyLocation}
-          </div>
+        )}
+        <div className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+          KARIBU {company.companyName || 'MM-MICROFINANCE'}
+        </div>
+        <div className="text-xs sm:text-sm mt-1 text-slate-200">
+          Huduma Bora za Mikopo ya Haraka, Salama na Marejesho Rahisi
+        </div>
+        <div className="text-[11px] sm:text-xs font-semibold tracking-wide text-emerald-300 mt-1">
+          {fullCompanyLocation}
         </div>
       </div>
 
       <div
         className={`relative z-10 w-full ${
           portalMode === 'apply' ? 'max-w-3xl' : 'max-w-md'
-        } bg-white/82 backdrop-blur-md border border-white/60 rounded-xl overflow-hidden transition-all shadow-2xl`}
+        } bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xl`}
       >
         {/* Brand Header + Mode Switcher */}
         <div className="p-6 pb-5 border-b border-slate-200 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div
-                className={`w-10 h-10 rounded-lg ${currentPalette.accent} transition-colors duration-700 text-white flex items-center justify-center shrink-0`}
-              >
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+              {isSafeCompanyLogoDataUrl(company.logoDataUrl) ? (
+                <div className="w-11 h-11 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                  <img
+                    src={company.logoDataUrl}
+                    alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-10 h-10 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                </div>
+              )}
               <div>
-                <h1
-                  className={`text-lg font-bold tracking-tight text-slate-900 transition-opacity duration-700 ${
-                    textVisible ? 'opacity-100' : 'opacity-35'
-                  }`}
-                >
+                <h1 className="text-lg font-bold tracking-tight text-slate-900">
                   {company.companyName || 'MM-MICROFINANCE'}
                 </h1>
-                <p
-                  className={`text-xs text-slate-500 transition-opacity duration-700 ${
-                    textVisible ? 'opacity-100' : 'opacity-35'
-                  }`}
-                >
+                <p className="text-xs font-medium text-slate-600">
                   {(company.district || 'TANDAHIMBA').toUpperCase()}-{(company.region || 'MTAA WA AMANI-MTWARA').toUpperCase()}
                 </p>
               </div>
@@ -451,7 +435,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
               onClick={() => setPortalMode('apply')}
               className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 portalMode === 'apply'
-                  ? 'bg-white text-emerald-700 shadow-sm'
+                  ? 'bg-white text-emerald-800 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -793,7 +777,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     <h2 className="text-base font-bold text-slate-900">
                       Fomu ya Wateja wa Mtandaoni (Omba Mkopo)
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-600 mt-0.5">
                       Jaza taarifa zako kwa usahihi ili ombi lako liweze kupitiwa na kupitishwa kwenye mfumo
                     </p>
                   </div>
@@ -807,7 +791,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 </div>
 
                 {/* Mandatory Follow-up Notice before/during online application */}
-                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg flex flex-wrap items-center justify-between gap-3">
+                <div className="p-3.5 bg-slate-50 border border-slate-300 rounded-lg flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5 flex-1 min-w-[240px]">
                     <Megaphone className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
                     <p className="text-xs text-amber-950 leading-relaxed">
@@ -1112,21 +1096,21 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 </div>
 
                 {/* Live Loan Estimate */}
-                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-4 bg-slate-100 border border-slate-300 rounded-lg grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div>
-                    <div className="text-slate-500">Kiasi Kinachoombwa</div>
-                    <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
+                    <div className="text-slate-600 font-medium">Kiasi Kinachoombwa</div>
+                    <div className="font-mono-num font-bold text-slate-900 mt-0.5">
                       {formatTZS(previewCalc.principal)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Kadirio la Riba</div>
-                    <div className="font-mono-num font-semibold text-emerald-700 mt-0.5">
+                    <div className="text-slate-600 font-medium">Kadirio la Riba</div>
+                    <div className="font-mono-num font-bold text-emerald-800 mt-0.5">
                       {formatTZS(previewCalc.totalInterest)}
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">
+                    <div className="text-slate-600 font-medium">
                       Rejesho ({frequency === 'weekly' ? 'Wiki' : 'Mwezi'})
                     </div>
                     <div className="font-mono-num font-bold text-slate-900 mt-0.5">
@@ -1134,8 +1118,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                     </div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Kadirio la Mwisho</div>
-                    <div className="font-semibold text-slate-900 mt-0.5">
+                    <div className="text-slate-600 font-medium">Kadirio la Mwisho</div>
+                    <div className="font-bold text-slate-900 mt-0.5">
                       {formatDateSW(previewCalc.endDate)}
                     </div>
                   </div>
@@ -1150,7 +1134,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
                 <button
                   type="submit"
                   disabled={submittingApp}
-                  className="w-full px-4 py-2.5 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-60"
+                  className="w-full px-4 py-2.5 bg-emerald-700 text-white text-sm font-semibold rounded-lg hover:bg-emerald-800 transition-colors disabled:opacity-60"
                 >
                   {submittingApp ? 'Inatuma Ombi...' : 'Tuma Ombi la Mkopo Online'}
                 </button>
@@ -1160,7 +1144,7 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         )}
 
         {/* Company Address, Phones & Email Footer on Login Gate */}
-        <div className="px-6 py-4 bg-slate-50/75 border-t border-slate-200/80 space-y-2 text-xs text-slate-600">
+        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-2 text-xs text-slate-700">
           <div className="font-semibold text-slate-800">
             Mawasiliano na Anuani ya Kampuni ({company.companyName})
           </div>

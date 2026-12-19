@@ -1,15 +1,17 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
   Bell,
   BellRing,
+  Building2,
   Calculator,
   CalendarClock,
   CheckCircle2,
   Clock3,
   FileText,
+  ImagePlus,
   Landmark,
   Mail,
   Receipt,
@@ -36,6 +38,7 @@ import {
   tomorrowISO,
 } from '../utils/finance';
 import { buildMailtoHref, PushPermissionState } from '../services/notifications';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { DashboardTaskInput, DashboardTasksSection } from './DashboardTasksSection';
 import { MonthlyFirestoreSummarySection } from './MonthlyFirestoreSummarySection';
 import { RevenueBarChart } from './RevenueBarChart';
@@ -70,6 +73,8 @@ interface DashboardViewProps {
   onUpdateTask?: (task: DailyTask, updates: DashboardTaskInput) => Promise<void>;
   onToggleTaskComplete?: (task: DailyTask) => Promise<void>;
   onDeleteTask?: (taskId: string) => Promise<void>;
+  canManageCompany?: boolean;
+  onQuickUploadLogo?: (file: File) => Promise<void>;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -101,8 +106,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateTask,
   onToggleTaskComplete,
   onDeleteTask,
+  canManageCompany = false,
+  onQuickUploadLogo,
 }) => {
   const canSendMessages = !session || hasPermission(session, 'send_messages');
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoMsg, setLogoMsg] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const hasLogo = isSafeCompanyLogoDataUrl(company.logoDataUrl);
+
+  const handleQuickLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onQuickUploadLogo) return;
+    setLogoUploading(true);
+    setLogoMsg(null);
+    setLogoError(null);
+    try {
+      await onQuickUploadLogo(file);
+      setLogoMsg('Logo imehifadhiwa na itaonekana kwenye dashibodi na ukurasa wa kuingia.');
+      window.setTimeout(() => setLogoMsg(null), 5000);
+    } catch (err) {
+      setLogoError(
+        err instanceof Error ? err.message : 'Imeshindikana kupakia logo. Jaribu picha nyingine.',
+      );
+    } finally {
+      setLogoUploading(false);
+    }
+  };
   const today = todayISO();
   const tomorrow = tomorrowISO(today);
   const bounds = useMemo(() => getPeriodBounds(today), [today]);
@@ -212,102 +244,150 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('loans')}
-            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-blue-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="group text-left bg-white border border-slate-200 hover:border-slate-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-slate-400/40"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                   Jumla ya Mikopo
                 </div>
                 <div className="mt-2 text-3xl font-bold font-mono-num text-slate-900">
                   {loans.length}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0 group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-900 transition-colors">
                 <Landmark className="w-5 h-5" />
               </div>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-700">
               <span className="font-mono-num">
                 {metrics.activeLoansCount} inayoendelea · {metrics.completedLoansCount} imekamilika
               </span>
-              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 shrink-0 transition-colors" />
+              <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-slate-900 shrink-0 transition-colors" />
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('customers')}
-            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-teal-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+            className="group text-left bg-white border border-slate-200 hover:border-slate-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-slate-400/40"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                   Wateja Hai
                 </div>
                 <div className="mt-2 text-3xl font-bold font-mono-num text-slate-900">
                   {metrics.activeCustomersCount}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white group-hover:border-teal-600 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-900 transition-colors">
                 <Users className="w-5 h-5" />
               </div>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-700">
               <span className="font-mono-num">
                 Kati ya wateja {customers.length} waliosajiliwa
               </span>
-              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-teal-600 shrink-0 transition-colors" />
+              <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-slate-900 shrink-0 transition-colors" />
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('revenue_report')}
-            className="group text-left bg-white/70 backdrop-blur-[1.5px] border border-slate-200 hover:border-emerald-400 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+            className="group text-left bg-white border border-slate-200 hover:border-emerald-500 rounded-2xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                   Mapato ya Mwezi Huu
                 </div>
-                <div className="mt-2 text-3xl font-bold font-mono-num text-emerald-700">
+                <div className="mt-2 text-3xl font-bold font-mono-num text-emerald-800">
                   {formatTZS(metrics.month.total)}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white group-hover:border-emerald-600 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0 group-hover:bg-emerald-700 group-hover:text-white group-hover:border-emerald-700 transition-colors">
                 <BarChart3 className="w-5 h-5" />
               </div>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-700">
               <span className="font-mono-num">
                 Faida {formatTZS(monthProfit)} · Risiti {metrics.month.count}
               </span>
-              <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 shrink-0 transition-colors" />
+              <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-700 shrink-0 transition-colors" />
             </div>
           </button>
         </div>
       </section>
 
       {/* Hero Portfolio Overview */}
-      <section className="bg-gradient-to-r from-slate-900/90 via-emerald-950/90 to-teal-900/90 text-white rounded-2xl p-6 shadow-sm">
+      <section className="bg-slate-900 border border-slate-800 text-white rounded-2xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <div className="text-xs font-semibold tracking-wide uppercase text-emerald-300">
-              {company.companyName} · {OFFICIAL_DOMAIN}
+          <div className="flex items-start gap-4 max-w-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 p-1.5 shrink-0 flex items-center justify-center overflow-hidden shadow-sm">
+              {hasLogo ? (
+                <img
+                  src={company.logoDataUrl}
+                  alt={`Logo ya ${company.companyName}`}
+                  className="max-w-full max-h-full object-contain"
+                />
+              ) : (
+                <Building2 className="w-7 h-7 text-slate-400" />
+              )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Muhtasari wa Mzunguko wa Mikopo na Makusanyo
-            </h2>
-            <p className="text-xs sm:text-sm text-emerald-100/85">
-              Kiwango cha marejesho yaliyokusanywa:{' '}
-              <strong className="font-mono-num text-white">{collectionRatePct}%</strong> ({formatTZS(metrics.totalCollected)} kati ya {formatTZS(metrics.totalExpected)})
-            </p>
-            <div className="w-full max-w-md h-2 bg-white/15 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-400 rounded-full transition-all duration-500"
-                style={{ width: `${collectionRatePct}%` }}
-              />
+            <div className="space-y-2">
+              <div className="text-xs font-semibold tracking-wide uppercase text-emerald-300">
+                {company.companyName} · {OFFICIAL_DOMAIN}
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                Muhtasari wa Mzunguko wa Mikopo na Makusanyo
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-200">
+                Kiwango cha marejesho yaliyokusanywa:{' '}
+                <strong className="font-mono-num text-white">{collectionRatePct}%</strong> ({formatTZS(metrics.totalCollected)} kati ya {formatTZS(metrics.totalExpected)})
+              </p>
+              <div className="w-full max-w-md h-2 bg-slate-700 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+                  style={{ width: `${collectionRatePct}%` }}
+                />
+              </div>
+              {canManageCompany && onQuickUploadLogo && (
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*,.png,.jpg,.jpeg,.webp,.svg"
+                    className="hidden"
+                    onChange={(e) => void handleQuickLogoChange(e)}
+                  />
+                  <button
+                    type="button"
+                    disabled={logoUploading}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-slate-600 rounded-lg transition-colors disabled:opacity-60"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>
+                      {logoUploading ? 'Inapakia Logo...' : hasLogo ? 'Badilisha Logo' : 'Weka Logo'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('company')}
+                    className="text-[11px] font-medium text-slate-300 hover:text-white underline underline-offset-2"
+                  >
+                    Taarifa za Kampuni
+                  </button>
+                  {logoMsg && (
+                    <span className="text-[11px] font-medium text-emerald-300">{logoMsg}</span>
+                  )}
+                  {logoError && (
+                    <span className="text-[11px] font-medium text-red-300">{logoError}</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -315,7 +395,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('customers')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-emerald-500 text-slate-950 rounded-lg hover:bg-emerald-400 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-600 transition-colors whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
               <span>Sajili Mteja &amp; Mkopo</span>
@@ -323,7 +403,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('collections')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-white/10 text-white border border-white/20 rounded-lg hover:bg-white/20 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-slate-800 text-white border border-slate-600 rounded-lg hover:bg-slate-700 transition-colors whitespace-nowrap"
             >
               <Receipt className="w-4 h-4" />
               <span>Pokea Marejesho</span>
@@ -337,11 +417,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white/70 to-sky-50/65 backdrop-blur-[1.5px] border border-sky-200/80 hover:border-sky-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-white border border-slate-200 hover:border-slate-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="text-xs font-semibold text-sky-900">Jumla ya Mtaji Uliotolewa</div>
-            <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <div className="text-xs font-semibold text-slate-700">Jumla ya Mtaji Uliotolewa</div>
+            <div className="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
               <Landmark className="w-4 h-4" />
             </div>
           </div>
@@ -356,15 +436,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('collections')}
-          className="text-left bg-gradient-to-br from-white/70 to-emerald-50/65 backdrop-blur-[1.5px] border border-emerald-200/80 hover:border-emerald-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-white border border-slate-200 hover:border-emerald-500 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="text-xs font-semibold text-emerald-900">Marejesho Yaliyokusanywa</div>
-            <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <div className="text-xs font-semibold text-slate-700">Marejesho Yaliyokusanywa</div>
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-2.5 text-2xl font-bold font-mono-num text-emerald-700">
+          <div className="mt-2.5 text-2xl font-bold font-mono-num text-emerald-800">
             {formatTZS(metrics.totalCollected)}
           </div>
           <div className="mt-2 text-xs text-slate-600 font-mono-num">
@@ -375,11 +455,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white/70 to-amber-50/65 backdrop-blur-[1.5px] border border-amber-200/80 hover:border-amber-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-white border border-slate-200 hover:border-amber-500 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="text-xs font-semibold text-amber-900">Salio Linalodaiwa Nje</div>
-            <div className="w-9 h-9 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
+            <div className="text-xs font-semibold text-slate-700">Salio Linalodaiwa Nje</div>
+            <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0">
               <Wallet className="w-4 h-4" />
             </div>
           </div>
@@ -394,11 +474,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('loans')}
-          className="text-left bg-gradient-to-br from-white/70 to-rose-50/65 backdrop-blur-[1.5px] border border-rose-200/80 hover:border-rose-400 rounded-xl p-5 transition-colors"
+          className="text-left bg-white border border-slate-200 hover:border-rose-400 rounded-xl p-5 transition-colors"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="text-xs font-semibold text-rose-900">Mikopo Iliyochelewa</div>
-            <div className="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+            <div className="text-xs font-semibold text-slate-700">Mikopo Iliyochelewa</div>
+            <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0">
               <AlertTriangle className="w-4 h-4" />
             </div>
           </div>
@@ -436,12 +516,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Mtaji na Faida Iliyopatikana: Wiki, Mwezi Wote, na Jumla */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white/70 backdrop-blur-[1.5px] border border-sky-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 bg-sky-50/85 border-b border-sky-100 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-sky-950">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
               Makusanyo ya Wiki Hii
             </h3>
-            <Clock3 className="w-4 h-4 text-sky-700" />
+            <Clock3 className="w-4 h-4 text-slate-600" />
           </div>
           <div className="p-5 space-y-2.5 text-xs">
             <div className="flex justify-between">
@@ -452,22 +532,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="flex justify-between">
               <span className="text-slate-600">Faida Iliyopatikana (Riba + Adhabu)</span>
-              <span className="font-mono-num font-bold text-emerald-700">
+              <span className="font-mono-num font-bold text-emerald-800">
                 {formatTZS(metrics.week.interest + metrics.week.penalty)}
               </span>
             </div>
-            <div className="pt-2.5 border-t border-slate-100 flex justify-between text-sm font-bold">
+            <div className="pt-2.5 border-t border-slate-200 flex justify-between text-sm font-bold">
               <span className="text-slate-900">Jumla ya Wiki</span>
-              <span className="font-mono-num text-sky-800">
+              <span className="font-mono-num text-slate-900">
                 {formatTZS(metrics.week.total)}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="bg-white/70 backdrop-blur-[1.5px] border border-emerald-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 bg-emerald-50/85 border-b border-emerald-100 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-emerald-950">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
               Makusanyo ya Mwezi Wote
             </h3>
             <CheckCircle2 className="w-4 h-4 text-emerald-700" />
@@ -481,11 +561,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="flex justify-between">
               <span className="text-slate-600">Faida Iliyopatikana (Riba + Adhabu)</span>
-              <span className="font-mono-num font-bold text-emerald-700">
+              <span className="font-mono-num font-bold text-emerald-800">
                 {formatTZS(metrics.month.interest + metrics.month.penalty)}
               </span>
             </div>
-            <div className="pt-2.5 border-t border-slate-100 flex justify-between text-sm font-bold">
+            <div className="pt-2.5 border-t border-slate-200 flex justify-between text-sm font-bold">
               <span className="text-slate-900">Jumla ya Mwezi</span>
               <span className="font-mono-num text-emerald-800">
                 {formatTZS(metrics.month.total)}
@@ -495,7 +575,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="bg-slate-900 text-white border border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 bg-slate-800/80 border-b border-slate-700 flex items-center justify-between">
+          <div className="px-5 py-3 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-white">
               Jumla ya Makusanyo Yote
             </h3>
@@ -510,7 +590,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="flex justify-between">
               <span className="text-slate-300">Faida Yote Iliyopatikana</span>
-              <span className="font-mono-num font-bold text-emerald-400">
+              <span className="font-mono-num font-bold text-emerald-300">
                 {formatTZS(metrics.all.interest + metrics.all.penalty)}
               </span>
             </div>
@@ -537,20 +617,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       />
 
       {/* Period Collections Breakdown: Siku / Wiki / Mwezi / Mwaka */}
-      <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               Muhtasari wa Marejesho Yaliyokusanywa (Mtaji &amp; Faida)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-0.5">
               Mgawanyo wa Mtaji na Faida iliyopatikana kwa Siku, Wiki, Mwezi, na Mwaka
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('revenue_report')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 hover:text-emerald-900 whitespace-nowrap"
           >
             <span>Fungua Ripoti ya Mapato</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
@@ -559,7 +639,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+            <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
               <tr>
                 <th className="text-left px-6 py-3">Kipindi</th>
                 <th className="text-right px-6 py-3">Idadi ya Risiti</th>
@@ -570,7 +650,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <th className="text-right px-6 py-3">Jumla Iliyokusanywa</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {[
                 { label: `Leo (${formatDateSW(today)})`, data: metrics.day },
                 {
@@ -583,7 +663,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 },
                 { label: `Mwaka Huu (${today.slice(0, 4)})`, data: metrics.year },
               ].map((row) => (
-                <tr key={row.label} className="hover:bg-slate-50">
+                <tr key={row.label} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                   <td className="px-6 py-3 font-medium text-slate-900">{row.label}</td>
                   <td className="px-6 py-3 text-right font-mono-num text-slate-700">
                     {row.data.count}
@@ -591,13 +671,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <td className="px-6 py-3 text-right font-mono-num text-slate-900">
                     {formatTZS(row.data.principal)}
                   </td>
-                  <td className="px-6 py-3 text-right font-mono-num text-slate-700">
+                  <td className="px-6 py-3 text-right font-mono-num text-slate-800">
                     {formatTZS(row.data.interest)}
                   </td>
-                  <td className="px-6 py-3 text-right font-mono-num text-amber-700">
+                  <td className="px-6 py-3 text-right font-mono-num text-amber-800">
                     {formatTZS(row.data.penalty)}
                   </td>
-                  <td className="px-6 py-3 text-right font-mono-num font-semibold text-emerald-700">
+                  <td className="px-6 py-3 text-right font-mono-num font-semibold text-emerald-800">
                     {formatTZS(row.data.interest + row.data.penalty)}
                   </td>
                   <td className="px-6 py-3 text-right font-mono-num font-bold text-slate-900">
@@ -611,13 +691,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Arifa za Kiotomatiki (Masaa 24 / Siku 1 Kabla ya Rejesho - Kesho) */}
-      <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               Arifa &amp; SMS za Kiotomatiki — Masaa 24 Kabla ({formatDateSW(tomorrow)})
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-0.5">
               Wateja {tomorrowReminders.length} wana marejesho kesho · SMS Kiotomatiki (Masaa 24 Kabla):{' '}
               <span className={`font-semibold ${autoSmsEnabled ? 'text-emerald-700' : 'text-slate-600'}`}>
                 {autoSmsEnabled ? 'Imewashwa' : 'Imezimwa'}
@@ -692,7 +772,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSendAllPushReminders()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 whitespace-nowrap"
                 >
                   <BellRing className="w-3.5 h-3.5" />
                   <span>Tuma Push kwa Wote ({tomorrowReminders.length})</span>
@@ -703,13 +783,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {tomorrowReminders.length === 0 ? (
-          <div className="px-6 py-6 text-xs text-slate-500">
+          <div className="px-6 py-6 text-xs text-slate-600">
             Hakuna mteja mwenye tarehe ya rejesho kesho ({formatDateSW(tomorrow)}). Mfumo hutuma SMS za ukumbusho kiotomatiki masaa 24 kabla ya tarehe ya rejesho kwenda namba zilizohifadhiwa kwenye wasifu wa wateja.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Mteja &amp; Namba ya Wasifu</th>
                   <th className="text-left px-5 py-3">Mkopo &amp; Awamu</th>
@@ -719,7 +799,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <th className="text-right px-5 py-3">Tuma Arifa</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200">
                 {tomorrowReminders.map((item) => {
                   const msgBody = buildTomorrowReminderMessage(
                     item.customer.fullName,
@@ -812,7 +892,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectCustomerForMessage(item.customer.id)}
-                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                           >
                             WhatsApp
                           </button>
@@ -829,20 +909,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Due This Week + Quick Shortcuts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <section className="xl:col-span-2 bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl overflow-hidden">
+        <section className="xl:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
                 Wateja Wanaopaswa Kulipa Wiki Hii
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-600 mt-0.5">
                 Marejesho yanayoiva ndani ya wiki hii au yaliyochelewa
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigate('schedule')}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap"
+              className="text-xs font-semibold text-emerald-800 hover:text-emerald-900 whitespace-nowrap"
             >
               Ratiba Yote
             </button>
@@ -850,11 +930,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {dueThisWeek.length === 0 ? (
             <div className="p-8 text-center">
-              <CalendarClock className="w-8 h-8 text-slate-300 mx-auto" />
-              <p className="mt-2 text-sm font-medium text-slate-700">
+              <CalendarClock className="w-8 h-8 text-slate-400 mx-auto" />
+              <p className="mt-2 text-sm font-medium text-slate-800">
                 Hakuna marejesho yanayosubiri kwa wiki hii.
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-600">
                 Sajili mteja na mkopo mpya ili kuona ratiba ya makato hapa.
               </p>
               <button
@@ -868,7 +948,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+                <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                   <tr>
                     <th className="text-left px-5 py-3">Mteja</th>
                     <th className="text-left px-5 py-3">Tarehe ya Rejesho</th>
@@ -877,14 +957,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <th className="text-right px-5 py-3">Hatua</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200">
                   {dueThisWeek.slice(0, 8).map((row) => (
-                    <tr key={`${row.loan.id}_${row.dueDate}`} className="hover:bg-slate-50">
+                    <tr key={`${row.loan.id}_${row.dueDate}`} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                       <td className="px-5 py-3">
                         <div className="font-medium text-slate-900">
                           {row.customer?.fullName || 'Mteja'}
                         </div>
-                        <div className="text-xs text-slate-500 font-mono-num">
+                        <div className="text-xs text-slate-600 font-mono-num">
                           {row.customer?.phone}
                         </div>
                       </td>
@@ -899,7 +979,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           className={`text-xs font-semibold ${
                             row.state === 'Imechelewa'
                               ? 'text-red-700'
-                              : 'text-amber-700'
+                              : 'text-amber-800'
                           }`}
                         >
                           {row.state}
@@ -910,7 +990,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenRepay(row.loan)}
-                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                           >
                             Pokea
                           </button>
@@ -934,11 +1014,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
 
         {/* Quick Operational Actions */}
-        <section className="bg-white/70 backdrop-blur-[1.5px] border border-slate-200 rounded-xl p-6 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
           <h2 className="text-base font-semibold text-slate-900">
             Njia za Haraka za Kazi
           </h2>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             Chagua huduma ya kufanya moja kwa moja
           </p>
 
@@ -946,9 +1026,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('customers')}
-              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-emerald-200/70 bg-emerald-50/40 rounded-lg hover:bg-emerald-50 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-slate-200 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
             >
-              <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
                 <UserPlus className="w-4 h-4" />
               </div>
               <div>
@@ -964,9 +1044,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('collections')}
-              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-sky-200/70 bg-sky-50/40 rounded-lg hover:bg-sky-50 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-slate-200 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
             >
-              <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-center shrink-0">
                 <Receipt className="w-4 h-4" />
               </div>
               <div>
@@ -982,9 +1062,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('contract')}
-              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-amber-200/70 bg-amber-50/40 rounded-lg hover:bg-amber-50 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-slate-200 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
             >
-              <div className="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
               <div>
@@ -1000,9 +1080,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('calculator')}
-              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-teal-200/70 bg-teal-50/40 rounded-lg hover:bg-teal-50 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3 text-left border border-slate-200 bg-slate-50 rounded-lg hover:bg-slate-100 transition-colors"
             >
-              <div className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-center shrink-0">
                 <Calculator className="w-4 h-4" />
               </div>
               <div>

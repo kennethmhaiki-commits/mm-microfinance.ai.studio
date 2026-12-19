@@ -29,7 +29,9 @@ import { StaffAccountsView } from './components/StaffAccountsView';
 import { auth, googleProvider } from './firebase';
 import {
   fetchCurrentSession,
+  fetchPublicCompanyBranding,
   hashStaffPasswordOnServer,
+  saveCompanyBrandingToServer,
   setAuthBearerToken,
   syncStaffDirectoryToServer,
 } from './services/authApi';
@@ -60,6 +62,7 @@ import {
   makeId,
   normalizeCompanyEmail,
   pushLocalSnapshotToFirestore,
+  saveCompanyLocalCache,
   saveLocalStore,
   subscribeUserCollections,
 } from './services/dataStore';
@@ -74,6 +77,7 @@ import {
   sendBrowserPushNotification,
 } from './services/notifications';
 import { sendBulkSmsViaApi, sendSmsViaApi } from './services/smsApi';
+import { isSafeCompanyLogoDataUrl, processCompanyLogoFile } from './utils/companyLogo';
 import {
   deleteRepaymentFromCloudSql,
   ensureCloudSqlUserRegistered,
@@ -295,6 +299,38 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  // Load public company branding (including logo) on mount so Login Dashboard displays it even before sign-in
+  useEffect(() => {
+    let cancelled = false;
+    const loadPublicBranding = async () => {
+      const branding = await fetchPublicCompanyBranding();
+      if (cancelled || !branding) return;
+      setCompany((prev) => {
+        if (companyInCloud) return prev;
+        const safeServerLogo = isSafeCompanyLogoDataUrl(branding.logoDataUrl)
+          ? branding.logoDataUrl
+          : '';
+        const next: CompanySettings = {
+          ...prev,
+          companyName: branding.companyName || prev.companyName,
+          contractOrgName: branding.contractOrgName || prev.contractOrgName,
+          district: branding.district || prev.district,
+          region: branding.region || prev.region,
+          phone: branding.phone || prev.phone,
+          email: branding.email || prev.email,
+          logoName: safeServerLogo ? branding.logoName || prev.logoName : '',
+          logoDataUrl: safeServerLogo,
+        };
+        saveCompanyLocalCache(next);
+        return next;
+      });
+    };
+    void loadPublicBranding();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyInCloud]);
+
   // Keep currentDateKey fresh across midnight rollovers and tab resume
   useEffect(() => {
     const syncDateKey = () => {
@@ -341,6 +377,7 @@ export default function App() {
                 }
               : item;
           setCompany(upgraded);
+          saveCompanyLocalCache(upgraded);
           setCompanyInCloud(true);
           if (needsLocationUpgrade || needsEmailUpgrade) {
             void firestoreSaveCompany(cloudUser.uid, upgraded, true).catch(() => {});
@@ -438,6 +475,7 @@ export default function App() {
       const nextTasks = shouldRestoreTasks ? sqlSnap.tasks : current.tasks;
 
       setCompany(nextCompany);
+      saveCompanyLocalCache(nextCompany);
       if (shouldRestoreCompany) setCompanyInCloud(true);
       setLoanTypes(nextLoanTypes);
       setCustomers(nextCustomers);
@@ -1248,11 +1286,48 @@ export default function App() {
   };
 
   const handleSaveCompany = async (updated: CompanySettings) => {
+    let savedCompany = updated;
     if (isCloudReady && cloudUser) {
-      await firestoreSaveCompany(cloudUser.uid, updated, companyInCloud);
+      savedCompany = await firestoreSaveCompany(cloudUser.uid, updated, companyInCloud);
       setCompanyInCloud(true);
+      const snap = latestSnapshotRef.current;
+      void syncSnapshotToCloudSql({
+        company: savedCompany,
+        loanTypes: snap.loanTypes,
+        customers: snap.customers,
+        loans: snap.loans,
+        repayments: snap.repayments,
+        tasks: snap.tasks,
+        messageLogs: snap.messageLogs,
+        applications: snap.loanApplications,
+        bankDebitTransactions: snap.bankDebitTransactions,
+        staffAccounts: snap.staffAccounts,
+      });
     }
-    setCompany(updated);
+    if (authToken) {
+      await saveCompanyBrandingToServer({
+        companyName: savedCompany.companyName,
+        contractOrgName: savedCompany.contractOrgName,
+        district: savedCompany.district,
+        region: savedCompany.region,
+        phone: savedCompany.phone,
+        email: savedCompany.email,
+        logoName: savedCompany.logoName || '',
+        logoDataUrl: savedCompany.logoDataUrl || '',
+      });
+    }
+    saveCompanyLocalCache(savedCompany);
+    setCompany(savedCompany);
+  };
+
+  const handleQuickUploadLogo = async (file: File) => {
+    const processed = await processCompanyLogoFile(file);
+    const updated: CompanySettings = {
+      ...latestSnapshotRef.current.company,
+      logoName: processed.fileName,
+      logoDataUrl: processed.dataUrl,
+    };
+    await handleSaveCompany(updated);
   };
 
   const handleSaveLoanType = async (
@@ -2251,13 +2326,14 @@ export default function App() {
   const canAccessActiveTab = hasTabAccess(authSession, activeTab);
 
   return (
-    <div className="relative min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="relative min-h-screen flex bg-slate-100 text-slate-900">
       {activeTab === 'dashboard' && <FallingBanknotesBg variant="dashboard" />}
 
       <Sidebar
         companyName={company.companyName}
         district={company.district}
         region={company.region}
+        logoDataUrl={company.logoDataUrl}
         activeTab={activeTab}
         session={authSession}
         pendingApplicationsCount={pendingApplicationsCount}
@@ -2270,7 +2346,7 @@ export default function App() {
 
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
         {/* Top Workspace Header */}
-        <header className="bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 no-print">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -2280,8 +2356,17 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+              <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                <img
+                  src={company.logoDataUrl}
+                  alt={`Logo ya ${company.companyName}`}
+                  className="max-w-full max-h-full object-contain"
+                />
+              </div>
+            )}
             <div className="min-w-0">
-              <div className="text-xs text-slate-500 truncate">
+              <div className="text-xs font-medium text-slate-600 truncate">
                 {company.companyName} {company.district || 'TANDAHIMBA'}-
                 {company.region || 'MTAA WA AMANI-MTWARA'}
               </div>
@@ -2298,7 +2383,7 @@ export default function App() {
                 onClick={() => setActiveTab('applications')}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
                   activeTab === 'applications'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
                     : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
                 }`}
               >
@@ -2457,6 +2542,8 @@ export default function App() {
                   onUpdateTask={handleUpdateTask}
                   onToggleTaskComplete={handleToggleTaskComplete}
                   onDeleteTask={handleDeleteTask}
+                  canManageCompany={hasPermission(authSession, 'manage_company_settings')}
+                  onQuickUploadLogo={handleQuickUploadLogo}
                 />
               )}
 

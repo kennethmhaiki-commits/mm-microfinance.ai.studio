@@ -48,17 +48,6 @@ const BANKNOTE_ITEMS: BanknoteSpec[] = [
   { id: 16, denomination: '10000', anchor: 'right', offsetPct: 43, reducedTopVh: 40, widthClass: 'w-24 sm:w-32 md:w-36', durationSec: 17.4, delaySec: -14.2, swayX: 16, startRot: -12, endRot: 12, loginOpacity: 0.9, dashboardOpacity: 0.88 },
 ];
 
-// Gentle foreground ambient layer for the logged-in dashboard (non-blocking pointer-events-none)
-// Ensures banknotes remain unmistakably visible across full-width dashboard cards & hero banners.
-const DASHBOARD_FOREGROUND_ITEMS: BanknoteSpec[] = [
-  { id: 101, denomination: '10000', anchor: 'left', offsetPct: 1, reducedTopVh: 15, widthClass: 'w-20 sm:w-28 md:w-32', durationSec: 15.5, delaySec: -3.5, swayX: 14, startRot: -11, endRot: 13, loginOpacity: 0.34, dashboardOpacity: 0.38 },
-  { id: 102, denomination: '1000', anchor: 'left', offsetPct: 14, reducedTopVh: 55, widthClass: 'w-20 sm:w-28 md:w-32', durationSec: 17.5, delaySec: -10.5, swayX: -14, startRot: 9, endRot: -13, loginOpacity: 0.3, dashboardOpacity: 0.28 },
-  { id: 103, denomination: '10000', anchor: 'left', offsetPct: 34, reducedTopVh: 30, widthClass: 'w-20 sm:w-24 md:w-28', durationSec: 18.5, delaySec: -6.0, swayX: 16, startRot: -9, endRot: 11, loginOpacity: 0.26, dashboardOpacity: 0.24 },
-  { id: 104, denomination: '1000', anchor: 'right', offsetPct: 1, reducedTopVh: 22, widthClass: 'w-20 sm:w-28 md:w-32', durationSec: 16, delaySec: -8.2, swayX: -14, startRot: 12, endRot: -12, loginOpacity: 0.34, dashboardOpacity: 0.38 },
-  { id: 105, denomination: '10000', anchor: 'right', offsetPct: 14, reducedTopVh: 68, widthClass: 'w-20 sm:w-28 md:w-32', durationSec: 18, delaySec: -2.2, swayX: 14, startRot: -12, endRot: 14, loginOpacity: 0.3, dashboardOpacity: 0.28 },
-  { id: 106, denomination: '1000', anchor: 'right', offsetPct: 34, reducedTopVh: 42, widthClass: 'w-20 sm:w-24 md:w-28', durationSec: 19, delaySec: -13.0, swayX: -16, startRot: 10, endRot: -10, loginOpacity: 0.26, dashboardOpacity: 0.24 },
-];
-
 const BanknoteSvgFallback: React.FC<{ denomination: NoteDenomination }> = ({
   denomination,
 }) => {
@@ -159,7 +148,7 @@ export const FallingBanknotesBg: React.FC<FallingBanknotesBgProps> = ({
   const [failedTenThousand, setFailedTenThousand] = useState(false);
   const [failedOneThousand, setFailedOneThousand] = useState(false);
 
-  const renderLayer = (items: BanknoteSpec[], zClass: string, isForeground: boolean) => {
+  const renderLayer = (items: BanknoteSpec[], zClass: string) => {
     const baseClass =
       variant === 'dashboard'
         ? `fixed inset-y-0 left-0 lg:left-64 right-0 pointer-events-none overflow-hidden ${zClass} no-print select-none`
@@ -170,7 +159,9 @@ export const FallingBanknotesBg: React.FC<FallingBanknotesBgProps> = ({
         {items.map((item) => {
           const isTenThousand = item.denomination === '10000';
           const opacity =
-            variant === 'dashboard' ? item.dashboardOpacity : item.loginOpacity;
+            variant === 'dashboard'
+              ? Math.min(0.11, item.dashboardOpacity * 0.12)
+              : Math.min(0.28, item.loginOpacity * 0.3);
           const imgSrc = isTenThousand ? tzs10000Img : tzs1000Img;
           const imgFailed = isTenThousand ? failedTenThousand : failedOneThousand;
           const midRot = (item.startRot + item.endRot) / 2;
@@ -198,12 +189,8 @@ export const FallingBanknotesBg: React.FC<FallingBanknotesBgProps> = ({
                 style={{ opacity }}
                 className={`w-full h-full rounded-[5px] overflow-hidden ${
                   variant === 'login'
-                    ? 'border border-white/75 shadow-[0_14px_32px_rgba(0,0,0,0.48)]'
-                    : isForeground
-                      ? 'border border-white/50 shadow-[0_6px_16px_rgba(15,23,42,0.18)]'
-                      : 'border border-slate-900/20 shadow-[0_10px_24px_rgba(15,23,42,0.22)]'
-                } ${
-                  isTenThousand ? 'bg-rose-950/20' : 'bg-blue-950/20'
+                    ? 'border border-slate-500/40 shadow-[0_8px_20px_rgba(0,0,0,0.35)]'
+                    : 'border border-slate-300/40'
                 }`}
               >
                 {imgFailed ? (
@@ -225,9 +212,9 @@ export const FallingBanknotesBg: React.FC<FallingBanknotesBgProps> = ({
                         ? setFailedTenThousand(true)
                         : setFailedOneThousand(true)
                     }
-                    className={`w-full h-full object-cover select-none pointer-events-none ${
-                      variant === 'login' ? 'brightness-[1.06] contrast-[1.06]' : ''
-                    } ${isTenThousand ? 'scale-[1.08]' : 'scale-[1.10]'}`}
+                    className={`w-full h-full object-cover select-none pointer-events-none brightness-[0.88] saturate-[0.75] ${
+                      isTenThousand ? 'scale-[1.08]' : 'scale-[1.10]'
+                    }`}
                   />
                 )}
               </div>
@@ -240,8 +227,7 @@ export const FallingBanknotesBg: React.FC<FallingBanknotesBgProps> = ({
 
   return (
     <>
-      {renderLayer(BANKNOTE_ITEMS, variant === 'dashboard' ? 'z-[1]' : 'z-[2]', false)}
-      {variant === 'dashboard' && renderLayer(DASHBOARD_FOREGROUND_ITEMS, 'z-[15]', true)}
+      {renderLayer(BANKNOTE_ITEMS, variant === 'dashboard' ? 'z-[1]' : 'z-[2]')}
     </>
   );
 };

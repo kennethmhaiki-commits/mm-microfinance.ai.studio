@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileText,
+  History,
   MessageCircle,
   MessageSquare,
   Printer,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import { downloadReceiptPdf } from '../services/pdfStatement';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildReceiptHtml,
@@ -25,6 +27,7 @@ import {
   getPaymentMethodLabel,
   normalizeTzPhone,
   OFFICIAL_DOMAIN,
+  todayISO,
 } from '../utils/finance';
 
 interface ReceiptModalProps {
@@ -65,6 +68,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   if (!repayment || !loan || !customer) return null;
 
   const totalPaidNow = getLoanPaidTotal(loan);
+  const isPastReceipt = repayment.paymentDate < todayISO();
   const normalizedPhone = normalizeTzPhone(customer.phone);
   const whatsappHref = normalizedPhone
     ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(shareText)}`
@@ -146,8 +150,26 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           </button>
         </div>
 
+        {isPastReceipt && (
+          <div className="px-6 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center gap-2 text-xs font-medium text-amber-900 no-print">
+            <History className="w-4 h-4 shrink-0 text-amber-700" />
+            <span>
+              Risiti ya Tarehe Iliyopita ({formatDateSW(repayment.paymentDate)}) — Tayari Kuchapishwa Tena kwa Mteja
+            </span>
+          </div>
+        )}
+
         <div className="p-6 print-only-area" id="printable-receipt">
           <div className="text-center pb-4 border-b border-slate-200 space-y-1">
+            {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+              <div className="flex justify-center mb-2">
+                <img
+                  src={company.logoDataUrl}
+                  alt={`Logo ya ${company.companyName}`}
+                  className="h-14 max-w-[160px] object-contain"
+                />
+              </div>
+            )}
             <h2 className="text-lg font-bold text-slate-900">{company.companyName}</h2>
             {company.contractOrgName && (
               <div className="text-xs font-semibold text-slate-700">
@@ -431,7 +453,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
-              <span>Chapisha</span>
+              <span>{isPastReceipt ? 'Chapisha Tena Risiti' : 'Chapisha'}</span>
             </button>
           </div>
         </div>

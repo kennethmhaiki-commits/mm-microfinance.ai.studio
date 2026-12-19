@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from 'drizzle-orm';
+import { and, desc, eq, notInArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   bankDebitTransactions,
@@ -11,6 +11,7 @@ import {
   messageLogs,
   repayments,
   staffAccounts,
+  users,
 } from './schema.ts';
 import type {
   BankDebitTransaction,
@@ -62,7 +63,11 @@ export async function getUserSnapshotFromSql(userId: number) {
       debitRows,
       staffRows,
     ] = await Promise.all([
-      db.select().from(companySettings).where(eq(companySettings.userId, userId)),
+      db
+        .select()
+        .from(companySettings)
+        .where(eq(companySettings.userId, userId))
+        .orderBy(desc(companySettings.updatedAt)),
       db.select().from(loanTypes).where(eq(loanTypes.userId, userId)),
       db.select().from(customers).where(eq(customers.userId, userId)),
       db.select().from(loans).where(eq(loans.userId, userId)),
@@ -104,6 +109,15 @@ export async function syncUserSnapshotToSql(
       let syncedCount = 0;
 
       if (payload.company && payload.company.id) {
+        const rawLogo = String(payload.company.logoDataUrl || '');
+        const safeLogoUrl =
+          rawLogo.startsWith('data:image/png;base64,') ||
+          rawLogo.startsWith('data:image/jpeg;base64,') ||
+          rawLogo.startsWith('data:image/webp;base64,')
+            ? rawLogo.slice(0, 200000)
+            : '';
+        const safeLogoName = safeLogoUrl ? String(payload.company.logoName || '').slice(0, 160) : '';
+
         await tx
           .insert(companySettings)
           .values({
@@ -119,6 +133,8 @@ export async function syncUserSnapshotToSql(
             lenderWitnessName: String(payload.company.lenderWitnessName || '').slice(0, 120),
             defaultPenaltyPercent: toSafeFloat(payload.company.defaultPenaltyPercent, 5),
             paymentChannelsNote: String(payload.company.paymentChannelsNote || '').slice(0, 400),
+            logoName: safeLogoName,
+            logoDataUrl: safeLogoUrl,
             updatedAt: new Date(),
           })
           .onConflictDoUpdate({
@@ -134,6 +150,8 @@ export async function syncUserSnapshotToSql(
               lenderWitnessName: String(payload.company.lenderWitnessName || '').slice(0, 120),
               defaultPenaltyPercent: toSafeFloat(payload.company.defaultPenaltyPercent, 5),
               paymentChannelsNote: String(payload.company.paymentChannelsNote || '').slice(0, 400),
+              logoName: safeLogoName,
+              logoDataUrl: safeLogoUrl,
               updatedAt: new Date(),
             },
             setWhere: eq(companySettings.userId, userId),
@@ -590,4 +608,212 @@ export async function deleteRepaymentFromSql(
     console.error('Database repayment delete failed:', error);
     throw new Error('Failed to delete repayment from database.', { cause: error });
   }
+}
+
+export interface PublicCompanyBranding {
+  companyName: string;
+  contractOrgName: string;
+  district: string;
+  region: string;
+  phone: string;
+  email: string;
+  logoName: string;
+  logoDataUrl: string;
+  updatedAt: string;
+}
+
+function sanitizeLogoDataUrlServer(raw: unknown): string {
+  const val = typeof raw === 'string' ? raw.trim() : '';
+  if (!val || val.length > 200_000) return '';
+  if (
+    val.startsWith('data:image/png;base64,') ||
+    val.startsWith('data:image/jpeg;base64,') ||
+    val.startsWith('data:image/webp;base64,')
+  ) {
+    return val;
+  }
+  return '';
+}
+
+export async function getPublicCompanyBrandingFromSql(): Promise<PublicCompanyBranding | null> {
+  if (!(process.env.SQL_HOST || '').trim()) return null;
+  try {
+    const rows = await db
+      .select({
+        companyName: companySettings.companyName,
+        contractOrgName: companySettings.contractOrgName,
+        district: companySettings.district,
+        region: companySettings.region,
+        phone: companySettings.phone,
+        email: companySettings.email,
+        logoName: companySettings.logoName,
+        logoDataUrl: companySettings.logoDataUrl,
+        updatedAt: companySettings.updatedAt,
+      })
+      .from(companySettings)
+      .orderBy(desc(companySettings.updatedAt))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+    const safeLogoDataUrl = sanitizeLogoDataUrlServer(row.logoDataUrl);
+    return {
+      companyName: row.companyName || 'MM-MICROFINANCE',
+      contractOrgName: row.contractOrgName || '',
+      district: row.district || 'TANDAHIMBA',
+      region: row.region || 'MTAA WA AMANI-MTWARA',
+      phone: row.phone || '',
+      email: row.email || '',
+      logoName: safeLogoDataUrl ? String(row.logoName || '').slice(0, 160) : '',
+      logoDataUrl: safeLogoDataUrl,
+      updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date().toISOString(),
+    };
+  } catch (error) {
+    console.error('Failed to query public company branding:', error);
+    return null;
+  }
+}
+
+export async function saveCompanyBrandingToSql(input: {
+  companyName?: unknown;
+  contractOrgName?: unknown;
+  district?: unknown;
+  region?: unknown;
+  phone?: unknown;
+  email?: unknown;
+  logoName?: unknown;
+  logoDataUrl?: unknown;
+}): Promise<PublicCompanyBranding> {
+  const safeLogoDataUrl = sanitizeLogoDataUrlServer(input.logoDataUrl);
+  const safeLogoName = safeLogoDataUrl
+    ? String(input.logoName || '').trim().slice(0, 160)
+    : '';
+  const now = new Date();
+
+  const existingRows = await db
+    .select()
+    .from(companySettings)
+    .orderBy(desc(companySettings.updatedAt))
+    .limit(5);
+
+  const cleanOptStr = (val: unknown, max: number, fallback: string) => {
+    if (typeof val !== 'string') return fallback;
+    return val.trim().slice(0, max);
+  };
+
+  if (existingRows.length > 0) {
+    const primary = existingRows[0];
+    const nextCompanyName = cleanOptStr(input.companyName, 160, primary.companyName) || primary.companyName;
+    const nextContractOrg = cleanOptStr(input.contractOrgName, 160, primary.contractOrgName);
+    const nextDistrict = cleanOptStr(input.district, 120, primary.district) || primary.district;
+    const nextRegion = cleanOptStr(input.region, 160, primary.region);
+    const nextPhone = cleanOptStr(input.phone, 80, primary.phone);
+    const nextEmail = cleanOptStr(input.email, 160, primary.email);
+
+    // Update all company_settings rows owned by the primary user so snapshot hydration stays consistent
+    await db
+      .update(companySettings)
+      .set({
+        companyName: nextCompanyName,
+        contractOrgName: nextContractOrg,
+        district: nextDistrict,
+        region: nextRegion,
+        phone: nextPhone,
+        email: nextEmail,
+        logoName: safeLogoName,
+        logoDataUrl: safeLogoDataUrl,
+        updatedAt: now,
+      })
+      .where(eq(companySettings.userId, primary.userId));
+
+    return {
+      companyName: nextCompanyName,
+      contractOrgName: nextContractOrg,
+      district: nextDistrict,
+      region: nextRegion,
+      phone: nextPhone,
+      email: nextEmail,
+      logoName: safeLogoName,
+      logoDataUrl: safeLogoDataUrl,
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  // Fallback when no company_settings row exists yet
+  const userRows = await db.select().from(users).limit(1);
+  let targetUserId = userRows[0]?.id;
+  if (!targetUserId) {
+    const insertedUser = await db
+      .insert(users)
+      .values({
+        uid: 'local_admin',
+        email: '',
+        displayName: 'Msimamizi Mkuu',
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (insertedUser[0]) {
+      targetUserId = insertedUser[0].id;
+    } else {
+      const retry = await db.select().from(users).limit(1);
+      targetUserId = retry[0]?.id;
+    }
+  }
+  if (!targetUserId) {
+    throw new Error('Imeshindwa kupata akaunti ya kuhifadhi logo kwenye hifadhidata.');
+  }
+
+  const nextCompanyName = cleanOptStr(input.companyName, 160, 'MM-MICROFINANCE') || 'MM-MICROFINANCE';
+  const nextContractOrg = cleanOptStr(input.contractOrgName, 160, 'MHAIKI_ONLINE_MICRO-CREDIT');
+  const nextDistrict = cleanOptStr(input.district, 120, 'TANDAHIMBA') || 'TANDAHIMBA';
+  const nextRegion = cleanOptStr(input.region, 160, 'MTAA WA AMANI-MTWARA');
+  const nextPhone = cleanOptStr(input.phone, 80, '0627583847 / 0628007659');
+  const nextEmail = cleanOptStr(input.email, 160, '');
+
+  await db
+    .insert(companySettings)
+    .values({
+      id: 'company_local',
+      userId: targetUserId,
+      companyName: nextCompanyName,
+      contractOrgName: nextContractOrg,
+      district: nextDistrict,
+      region: nextRegion,
+      phone: nextPhone,
+      email: nextEmail,
+      lenderName: '',
+      lenderWitnessName: '',
+      defaultPenaltyPercent: 5,
+      paymentChannelsNote: '',
+      logoName: safeLogoName,
+      logoDataUrl: safeLogoDataUrl,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: companySettings.id,
+      set: {
+        companyName: nextCompanyName,
+        contractOrgName: nextContractOrg,
+        district: nextDistrict,
+        region: nextRegion,
+        phone: nextPhone,
+        email: nextEmail,
+        logoName: safeLogoName,
+        logoDataUrl: safeLogoDataUrl,
+        updatedAt: now,
+      },
+    });
+
+  return {
+    companyName: nextCompanyName,
+    contractOrgName: nextContractOrg,
+    district: nextDistrict,
+    region: nextRegion,
+    phone: nextPhone,
+    email: nextEmail,
+    logoName: safeLogoName,
+    logoDataUrl: safeLogoDataUrl,
+    updatedAt: now.toISOString(),
+  };
 }

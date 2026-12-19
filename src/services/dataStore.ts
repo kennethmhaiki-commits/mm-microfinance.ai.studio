@@ -29,10 +29,12 @@ import {
   StaffAccount,
   StaffPermission,
 } from '../types';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { OFFICIAL_COMPANY_EMAIL } from '../utils/finance';
 import { ALL_STAFF_PERMISSIONS } from '../utils/permissions';
 
 const STORAGE_KEY = 'mm_microfinance_local_v1';
+const COMPANY_CACHE_KEY = 'mm_microfinance_company_v1';
 
 const LEGACY_COMPANY_EMAILS = new Set([
   'info@mm-microfinance.co.tz',
@@ -66,6 +68,8 @@ export function defaultCompanySettings(ownerId = 'local'): CompanySettings {
     lenderWitnessName: 'Kenneth Mhaiki',
     defaultPenaltyPercent: 5,
     paymentChannelsNote: 'M-Pesa / Tigo Pesa / Benki (NMB / CRDB)',
+    logoName: '',
+    logoDataUrl: '',
   };
 }
 
@@ -159,12 +163,60 @@ export interface LocalStoreSnapshot {
   tasks?: DailyTask[];
 }
 
+export function saveCompanyLocalCache(company: CompanySettings): void {
+  try {
+    const normalized: CompanySettings = {
+      ...company,
+      logoName: clampStr(company.logoName, 160),
+      logoDataUrl: isSafeCompanyLogoDataUrl(company.logoDataUrl)
+        ? (company.logoDataUrl as string).slice(0, 200000)
+        : '',
+    };
+    localStorage.setItem(COMPANY_CACHE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function loadCompanyLocalCache(): CompanySettings | null {
+  try {
+    const raw = localStorage.getItem(COMPANY_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CompanySettings>;
+    if (!parsed || typeof parsed.companyName !== 'string') return null;
+    return {
+      ...defaultCompanySettings(parsed.ownerId || 'local'),
+      ...parsed,
+      phone:
+        !parsed.phone || parsed.phone === '+255 712 345 678'
+          ? '0627583847 / 0628007659'
+          : parsed.phone,
+      email: normalizeCompanyEmail(parsed.email),
+      region:
+        !parsed.region ||
+        parsed.region === 'Mtwara' ||
+        parsed.region === 'Mkoa wa Mtwara'
+          ? 'MTAA WA AMANI-MTWARA'
+          : parsed.region,
+      logoName: clampStr(parsed.logoName, 160),
+      logoDataUrl: isSafeCompanyLogoDataUrl(parsed.logoDataUrl)
+        ? parsed.logoDataUrl
+        : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function loadLocalStore(): LocalStoreSnapshot {
+  const cachedCompany = loadCompanyLocalCache();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalStoreSnapshot>;
-      const baseCompany = parsed.company || defaultCompanySettings('local');
+      const baseCompany = parsed.company || cachedCompany || defaultCompanySettings('local');
+      const baseLogoValid = isSafeCompanyLogoDataUrl(baseCompany.logoDataUrl);
+      const fallbackLogoValid = Boolean(cachedCompany && isSafeCompanyLogoDataUrl(cachedCompany.logoDataUrl));
       // Upgrade initial placeholder contacts if unchanged
       const company: CompanySettings = {
         ...baseCompany,
@@ -179,6 +231,16 @@ export function loadLocalStore(): LocalStoreSnapshot {
           baseCompany.region === 'Mkoa wa Mtwara'
             ? 'MTAA WA AMANI-MTWARA'
             : baseCompany.region,
+        logoName: baseLogoValid
+          ? clampStr(baseCompany.logoName, 160)
+          : fallbackLogoValid
+            ? clampStr(cachedCompany?.logoName, 160)
+            : '',
+        logoDataUrl: baseLogoValid
+          ? baseCompany.logoDataUrl
+          : fallbackLogoValid
+            ? cachedCompany?.logoDataUrl || ''
+            : '',
       };
       return {
         company,
@@ -204,7 +266,7 @@ export function loadLocalStore(): LocalStoreSnapshot {
     // Fallback to clean defaults
   }
   return {
-    company: defaultCompanySettings('local'),
+    company: cachedCompany || defaultCompanySettings('local'),
     loanTypes: defaultLoanTypes('local'),
     customers: [],
     loans: [],
@@ -218,10 +280,11 @@ export function loadLocalStore(): LocalStoreSnapshot {
 }
 
 export function saveLocalStore(snapshot: LocalStoreSnapshot): void {
+  saveCompanyLocalCache(snapshot.company);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch {
-    // Ignore storage quota errors cleanly
+    // Ignore storage quota errors cleanly; company cache is already persisted separately
   }
 }
 
@@ -247,6 +310,10 @@ export function sanitizeCompanyPayload(c: CompanySettings, uid: string, isCreate
     lenderWitnessName: ensureMinLen(c.lenderWitnessName, 2, 120, 'Kenneth Mhaiki'),
     defaultPenaltyPercent: Math.min(100, Math.max(0, Number(c.defaultPenaltyPercent) || 0)),
     paymentChannelsNote: clampStr(c.paymentChannelsNote, 300),
+    logoName: clampStr(c.logoName, 160),
+    logoDataUrl: isSafeCompanyLogoDataUrl(c.logoDataUrl)
+      ? (c.logoDataUrl as string).slice(0, 200000)
+      : '',
     updatedAt: serverTimestamp(),
   };
   if (isCreate) {
@@ -1223,29 +1290,54 @@ export async function firestoreSaveCompany(
   uid: string,
   company: CompanySettings,
   existsInCloud: boolean,
-): Promise<void> {
+): Promise<CompanySettings> {
+  const conn = await verifyFirestoreConnection('firestoreSaveCompany');
+  if (!conn.connected) {
+    throw new Error('Muunganiko wa intaneti kwenda Firestore haupatikani (offline).');
+  }
+
   const compId = `company_${uid}`.slice(0, 120);
-  const targetId = existsInCloud && company.id && company.id !== 'company_local' ? company.id : compId;
+  const candidateId =
+    company.id && company.id !== 'company_local' && /^[a-zA-Z0-9_-]{1,120}$/.test(company.id)
+      ? company.id
+      : compId;
+  const targetId = existsInCloud ? candidateId : compId;
+  const docRef = doc(db, 'companySettings', targetId);
+
+  let docActuallyExists = existsInCloud;
   try {
-    if (!existsInCloud) {
-      await setDoc(doc(db, 'companySettings', compId), sanitizeCompanyPayload(company, uid, true));
+    const snap = await getDoc(docRef);
+    docActuallyExists = snap.exists();
+  } catch {
+    // Fall back to caller hint if read check is unavailable
+  }
+
+  try {
+    if (!docActuallyExists) {
+      await setDoc(docRef, sanitizeCompanyPayload(company, uid, true));
     } else {
       const updatePayload = sanitizeCompanyPayload(company, uid, false);
       delete updatePayload.ownerId;
-      await updateDoc(doc(db, 'companySettings', targetId), updatePayload);
+      await updateDoc(docRef, updatePayload);
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message.toLowerCase() : '';
     if (msg.includes('not-found') || msg.includes('no document to update')) {
       try {
-        await setDoc(doc(db, 'companySettings', targetId), sanitizeCompanyPayload(company, uid, true));
-        return;
+        await setDoc(docRef, sanitizeCompanyPayload(company, uid, true));
       } catch (createErr) {
         handleFirestoreError(createErr, OperationType.CREATE, `companySettings/${targetId}`);
       }
+    } else {
+      handleFirestoreError(err, OperationType.WRITE, `companySettings/${targetId}`);
     }
-    handleFirestoreError(err, OperationType.WRITE, `companySettings/${targetId}`);
   }
+
+  return {
+    ...company,
+    id: targetId,
+    ownerId: uid,
+  };
 }
 
 export async function firestoreSaveLoanType(

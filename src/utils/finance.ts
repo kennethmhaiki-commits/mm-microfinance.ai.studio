@@ -12,6 +12,7 @@ import {
   RepaymentReminderQueueItem,
   TomorrowReminderItem,
 } from '../types';
+import { isSafeCompanyLogoDataUrl } from './companyLogo';
 
 export function todayISO(): string {
   const now = new Date();
@@ -924,6 +925,11 @@ export function buildSwahiliContractHtml(
   </div>`
       : '';
 
+  const safeLogoDataUrl = isSafeCompanyLogoDataUrl(company.logoDataUrl) ? company.logoDataUrl : '';
+  const logoHeaderHtml = safeLogoDataUrl
+    ? `<img src="${safeLogoDataUrl}" alt="Logo ya ${safeCompanyName}" style="max-height:46px;max-width:150px;object-fit:contain;" />`
+    : '<span></span>';
+
   return `<!doctype html>
 <html lang="sw">
 <head>
@@ -931,7 +937,7 @@ export function buildSwahiliContractHtml(
 <title>Mkataba wa Mkopo - ${safeCustomerName}</title>
 <style>
   body { font-family: "Public Sans", Arial, Helvetica, sans-serif; color: #1e293b; max-width: 820px; margin: 24px auto; padding: 28px 34px; line-height: 1.6; font-size: 13.5px; }
-  .running-header { text-align: right; font-size: 11px; color: #64748b; padding-bottom: 10px; border-bottom: 1px solid #cbd5e1; margin-bottom: 16px; }
+  .running-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 11px; color: #64748b; padding-bottom: 10px; border-bottom: 1px solid #cbd5e1; margin-bottom: 16px; }
   .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 12.5px; }
   .meta-table td { border: 1px solid #cbd5e1; padding: 7px 10px; vertical-align: top; }
   .meta-table td.label { font-weight: 700; color: #0f172a; background: #f8fafc; }
@@ -961,7 +967,8 @@ export function buildSwahiliContractHtml(
   </div>
 
   <div class="running-header">
-    [${safeCompanyName}] &nbsp;|&nbsp; Mkataba wa Mkopo (Loan Agreement)
+    <div>${logoHeaderHtml}</div>
+    <div>[${safeCompanyName}] &nbsp;|&nbsp; Mkataba wa Mkopo (Loan Agreement)</div>
   </div>
 
   <table class="meta-table">
@@ -1130,6 +1137,10 @@ export function buildReceiptHtml(
   const safeChannelDetail = repayment.channelDetail ? ` (${escapeHtml(repayment.channelDetail)})` : '';
   const safeMethodLabel = escapeHtml(getPaymentMethodLabel(repayment.paymentMethod));
   const safeChannelsNote = company.paymentChannelsNote ? escapeHtml(company.paymentChannelsNote) : '';
+  const safeLogoDataUrl = isSafeCompanyLogoDataUrl(company.logoDataUrl) ? company.logoDataUrl : '';
+  const receiptLogoHtml = safeLogoDataUrl
+    ? `<img src="${safeLogoDataUrl}" alt="Logo ya ${safeCompanyName}" style="display:block;margin:0 auto 8px;max-height:56px;max-width:160px;object-fit:contain;" />`
+    : '';
 
   return `<!doctype html>
 <html lang="sw">
@@ -1161,6 +1172,7 @@ export function buildReceiptHtml(
     <button type="button" class="btn btn-primary" onclick="window.print()">Chapisha Risiti</button>
   </div>
   <div class="company-box">
+    ${receiptLogoHtml}
     <h1>${safeCompanyName}</h1>
     <div class="sub">
       <div><strong>${safeContractOrg}</strong></div>

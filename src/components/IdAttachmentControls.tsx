@@ -1,5 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
+  Camera,
+  Crop,
   Download,
   Eye,
   FileBadge2,
@@ -11,10 +13,15 @@ import {
 } from 'lucide-react';
 import { ApplicantIdType } from '../types';
 import {
+  isImageFileCandidate,
   isPdfAttachmentDataUrl,
   isSafeAttachmentDataUrl,
   processIdAttachmentFile,
+  readFileAsDataUrl,
+  SafeIdAttachmentResult,
+  validateIdFileSize,
 } from '../utils/idAttachment';
+import { IdAttachmentCropModal } from './IdAttachmentCropModal';
 
 export function getIdTypeLabel(idType?: ApplicantIdType): string {
   if (idType === 'nida') return 'Kitambulisho cha Taifa (NIDA)';
@@ -46,8 +53,13 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
   errorHighlight = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [processing, setProcessing] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [cropPending, setCropPending] = useState<{
+    sourceUrl: string;
+    fileName: string;
+  } | null>(null);
 
   const hasValidAttachment = isSafeAttachmentDataUrl(idAttachmentDataUrl);
   const isPdf = isPdfAttachmentDataUrl(idAttachmentDataUrl);
@@ -58,10 +70,20 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
     setUploadError('');
     setProcessing(true);
     try {
-      const result = await processIdAttachmentFile(file);
-      onChangeAttachment(result.fileName, result.dataUrl);
-      if (!idType) {
-        onChangeIdType('nida');
+      validateIdFileSize(file);
+      const safeName = (file.name || 'kitambulisho')
+        .replace(/[^\w.\-\s()]/g, '_')
+        .slice(0, 150);
+
+      if (isImageFileCandidate(file)) {
+        const rawDataUrl = await readFileAsDataUrl(file);
+        setCropPending({ sourceUrl: rawDataUrl, fileName: safeName });
+      } else {
+        const result = await processIdAttachmentFile(file);
+        onChangeAttachment(result.fileName, result.dataUrl);
+        if (!idType) {
+          onChangeIdType('nida');
+        }
       }
     } catch (err) {
       setUploadError(
@@ -72,7 +94,18 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+      if (cameraInputRef.current) {
+        cameraInputRef.current.value = '';
+      }
     }
+  };
+
+  const handleCropConfirm = (result: SafeIdAttachmentResult) => {
+    onChangeAttachment(result.fileName, result.dataUrl);
+    if (!idType) {
+      onChangeIdType('nida');
+    }
+    setCropPending(null);
   };
 
   return (
@@ -92,7 +125,7 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
           </h4>
         </div>
         <span className="text-[11px] font-medium text-slate-500">
-          Picha (JPG/PNG) au PDF · Kisizidi 5MB
+          Picha (JPG/PNG + Kata/Crop) au PDF · Kisizidi 5MB
         </span>
       </div>
 
@@ -135,6 +168,14 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
 
       <div>
         <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+        <input
           ref={fileInputRef}
           type="file"
           accept="image/*,application/pdf"
@@ -143,30 +184,45 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
         />
 
         {!hasValidAttachment ? (
-          <button
-            type="button"
-            disabled={processing}
-            onClick={() => fileInputRef.current?.click()}
-            className={`w-full flex flex-col items-center justify-center gap-1.5 px-4 py-4 border-2 border-dashed rounded-lg transition-colors text-center ${
-              errorHighlight
-                ? 'border-red-400 bg-white hover:border-red-500 hover:bg-red-50/40'
-                : 'border-slate-300 bg-white hover:border-emerald-500 hover:bg-emerald-50/40'
+          <div
+            className={`p-3.5 border-2 border-dashed rounded-lg bg-white space-y-2.5 ${
+              errorHighlight ? 'border-red-400' : 'border-slate-300'
             }`}
           >
-            <Upload className={`w-5 h-5 ${errorHighlight ? 'text-red-600' : 'text-emerald-700'}`} />
-            <span className="text-xs font-semibold text-slate-800">
-              {processing
-                ? 'Inachakata faili la kitambulisho...'
-                : requiredAttachment
-                  ? 'Bonyeza hapa kuambatanisha (Attach) Kitambulisho cha NIDA au Mfanyakazi *'
-                  : 'Bonyeza hapa kuambatanisha (Attach) Kitambulisho cha NIDA au Mfanyakazi'}
-            </span>
-            <span className="text-[11px] text-slate-500">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => cameraInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                <Camera className="w-4 h-4 shrink-0" />
+                <span>
+                  {processing ? 'Inafungua picha...' : 'Piga Picha & Kata (Crop)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+              >
+                <Upload className="w-4 h-4 shrink-0 text-emerald-700" />
+                <span>
+                  {processing
+                    ? 'Inachakata faili...'
+                    : 'Chagua Picha / PDF kutoka Kifaa'}
+                </span>
+              </button>
+            </div>
+
+            <p className="text-[11px] text-center text-slate-500">
               {requiredAttachment
-                ? 'Ni lazima kupakia picha (JPG/PNG) au PDF ya kitambulisho (kisizidi 5MB) kabla ya kutuma ombi'
-                : 'Piga picha ya kitambulisho au chagua faili la picha / PDF lisilozidi 5MB'}
-            </span>
-          </button>
+                ? 'Ukishapiga au kuchagua picha ya kitambulisho, chombo cha kukata (crop) pande zote kitafunguka moja kwa moja kabla ya kuhifadhi (kisizidi 5MB).'
+                : 'Ukishapiga picha ya kitambulisho, unaweza kuikata (crop) pande zote katika ukubwa unaofaa kabla ya kuhifadhi (kisizidi 5MB).'}
+            </p>
+          </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white border border-emerald-200 rounded-lg">
             <div className="flex items-center gap-3 min-w-0">
@@ -178,7 +234,7 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
                 <img
                   src={idAttachmentDataUrl}
                   alt={idAttachmentName || 'Kitambulisho kilichoambatanishwa'}
-                  className="w-16 h-12 object-cover rounded-md border border-slate-200 shrink-0"
+                  className="w-20 h-14 object-contain bg-slate-100 rounded-md border border-slate-200 shrink-0"
                 />
               )}
               <div className="min-w-0">
@@ -192,18 +248,41 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!isPdf && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCropPending({
+                      sourceUrl: idAttachmentDataUrl,
+                      fileName: idAttachmentName || 'kitambulisho.jpg',
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md whitespace-nowrap"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Kata (Crop)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Piga Tena</span>
+              </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
               >
                 Badilisha
               </button>
               <button
                 type="button"
                 onClick={() => onChangeAttachment('', '')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-md"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-md whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Ondoa</span>
@@ -218,6 +297,15 @@ export const IdAttachmentField: React.FC<IdAttachmentFieldProps> = ({
           </div>
         )}
       </div>
+
+      {cropPending && (
+        <IdAttachmentCropModal
+          sourceUrl={cropPending.sourceUrl}
+          fileName={cropPending.fileName}
+          onConfirm={handleCropConfirm}
+          onCancel={() => setCropPending(null)}
+        />
+      )}
     </div>
   );
 };

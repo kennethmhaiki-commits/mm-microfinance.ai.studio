@@ -18,10 +18,45 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
+import { getPdfImageFormatFromDataUrl } from '../utils/companyLogo';
 
 type DocWithAutoTable = jsPDF & {
   lastAutoTable?: { finalY: number };
 };
+
+function drawCompanyLogoPdf(
+  doc: jsPDF,
+  logoDataUrl: string | undefined,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  withWhiteBadge = false,
+): boolean {
+  const fmt = getPdfImageFormatFromDataUrl(logoDataUrl);
+  if (!fmt || !logoDataUrl) return false;
+  try {
+    if (withWhiteBadge) {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, 'F');
+    }
+    const pad = withWhiteBadge ? 1.2 : 0;
+    const availW = Math.max(1, boxW - pad * 2);
+    const availH = Math.max(1, boxH - pad * 2);
+    const props = doc.getImageProperties(logoDataUrl);
+    const imgW = Math.max(1, props.width || 1);
+    const imgH = Math.max(1, props.height || 1);
+    const scale = Math.min(availW / imgW, availH / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const drawX = boxX + (boxW - drawW) / 2;
+    const drawY = boxY + (boxH - drawH) / 2;
+    doc.addImage(logoDataUrl, fmt, drawX, drawY, drawW, drawH);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeFileSegment(text: string): string {
   return text
@@ -301,10 +336,13 @@ export function downloadCustomerStatementPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 32, 'F');
 
+  const hasLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 14, 5, 22, 22, true);
+  const headerTextX = hasLogo ? 40 : 14;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
   doc.setTextColor(255, 255, 255);
-  doc.text(company.companyName.toUpperCase(), 14, 13);
+  doc.text(company.companyName.toUpperCase(), headerTextX, 13);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -316,12 +354,12 @@ export function downloadCustomerStatementPdf({
   ]
     .filter(Boolean)
     .join('  |  ');
-  doc.text(companyContact, 14, 19.5);
+  doc.text(companyContact, headerTextX, 19.5, { maxWidth: pageWidth - headerTextX - 50 });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(110, 231, 183);
-  doc.text('TAARIFA YA MTEJA NA MIKOPO (CUSTOMER STATEMENT)', 14, 26.5);
+  doc.text('TAARIFA YA MTEJA NA MIKOPO (CUSTOMER STATEMENT)', headerTextX, 26.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -635,24 +673,27 @@ export function downloadAllCustomersReportPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 28, 'F');
 
+  const hasAllReportLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 14, 4, 20, 20, true);
+  const allReportTextX = hasAllReportLogo ? 38 : 14;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.setTextColor(255, 255, 255);
-  doc.text(company.companyName.toUpperCase(), 14, 11);
+  doc.text(company.companyName.toUpperCase(), allReportTextX, 11);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);
   doc.text(
     `${company.district}  |  Simu: ${company.phone}  |  Email: ${company.email || '-'}`,
-    14,
+    allReportTextX,
     17,
   );
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(110, 231, 183);
-  doc.text('RIPOTI YA WATEJA NA MIKOPO INAYOHUSIKA', 14, 23.5);
+  doc.text('RIPOTI YA WATEJA NA MIKOPO INAYOHUSIKA', allReportTextX, 23.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -922,10 +963,17 @@ export function downloadReceiptPdf({
   doc.setFillColor(15, 23, 42);
   doc.rect(0, 0, pageWidth, 35, 'F');
 
+  const hasReceiptLogo = drawCompanyLogoPdf(doc, company.logoDataUrl, 10, 7, 20, 20, true);
+  const receiptCenterX = hasReceiptLogo ? (32 + (pageWidth - 10)) / 2 : pageWidth / 2;
+  const receiptMaxW = hasReceiptLogo ? pageWidth - 44 : pageWidth - 16;
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(255, 255, 255);
-  doc.text(company.companyName.toUpperCase(), pageWidth / 2, 10, { align: 'center' });
+  doc.text(company.companyName.toUpperCase(), receiptCenterX, 10, {
+    align: 'center',
+    maxWidth: receiptMaxW,
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
@@ -938,7 +986,7 @@ export function downloadReceiptPdf({
   ]
     .filter(Boolean)
     .join(' · ');
-  doc.text(locationLine, pageWidth / 2, 15.5, { align: 'center', maxWidth: pageWidth - 16 });
+  doc.text(locationLine, receiptCenterX, 15.5, { align: 'center', maxWidth: receiptMaxW });
 
   const contactLine = [
     company.phone ? `Simu: ${company.phone}` : '',
@@ -947,14 +995,17 @@ export function downloadReceiptPdf({
   ]
     .filter(Boolean)
     .join(' · ');
-  doc.text(contactLine, pageWidth / 2, 20.5, { align: 'center', maxWidth: pageWidth - 16 });
+  doc.text(contactLine, receiptCenterX, 20.5, { align: 'center', maxWidth: receiptMaxW });
 
-  doc.text(`Afisa Mkopeshaji: ${company.lenderName}`, pageWidth / 2, 25, { align: 'center' });
+  doc.text(`Afisa Mkopeshaji: ${company.lenderName}`, receiptCenterX, 25, {
+    align: 'center',
+    maxWidth: receiptMaxW,
+  });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(110, 231, 183);
-  doc.text('RISITI RASMI YA REJESHO LA MKOPO', pageWidth / 2, 31, { align: 'center' });
+  doc.text('RISITI RASMI YA REJESHO LA MKOPO', receiptCenterX, 31, { align: 'center' });
 
   const bodyRows: (string | { content: string; styles: Record<string, unknown> })[][] = [
     ['Namba ya Risiti', repayment.receiptNumber],
@@ -1439,6 +1490,7 @@ export function downloadLoanContractPdf({
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
+    drawCompanyLogoPdf(doc, company.logoDataUrl, margin, 4.5, 26, 10.5, false);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);

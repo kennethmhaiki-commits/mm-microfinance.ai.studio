@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan } from '../types';
 import { downloadLoanContractPdf } from '../services/pdfStatement';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildSwahiliContractHtml,
@@ -712,8 +713,19 @@ export const ContractView: React.FC<ContractViewProps> = ({
             className="print-only-area bg-white border border-slate-200 rounded-xl p-7 md:p-12 max-w-4xl mx-auto text-slate-800 leading-relaxed text-[13.5px]"
           >
             {/* Running Header */}
-            <div className="text-right text-[11px] text-slate-500 pb-2.5 border-b border-slate-300 mb-5">
-              [{companyName}] &nbsp;|&nbsp; Mkataba wa Mkopo (Loan Agreement)
+            <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-300 mb-5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+                  <img
+                    src={company.logoDataUrl}
+                    alt={`Logo ya ${companyName}`}
+                    className="h-11 max-w-[140px] object-contain shrink-0"
+                  />
+                )}
+              </div>
+              <div className="text-right text-[11px] text-slate-500">
+                [{companyName}] &nbsp;|&nbsp; Mkataba wa Mkopo (Loan Agreement)
+              </div>
             </div>
 
             {/* Summary Table */}

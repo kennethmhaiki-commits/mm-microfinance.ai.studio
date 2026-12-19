@@ -157,3 +157,59 @@ export async function syncStaffDirectoryToServer(staffAccounts: StaffAccount[]):
     throw new Error(data?.error || 'Imeshindwa kusawazisha wafanyakazi kwenye seva.');
   }
 }
+
+export interface PublicCompanyBrandingResponse {
+  companyName: string;
+  contractOrgName: string;
+  district: string;
+  region: string;
+  phone: string;
+  email: string;
+  logoName: string;
+  logoDataUrl: string;
+  updatedAt: string;
+}
+
+export async function fetchPublicCompanyBranding(): Promise<PublicCompanyBrandingResponse | null> {
+  try {
+    const res = await fetch('/api/public/branding', {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await parseJsonSafe<{
+      ok?: boolean;
+      branding?: PublicCompanyBrandingResponse | null;
+    }>(res);
+    if (!data?.ok || !data.branding) return null;
+    return data.branding;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCompanyBrandingToServer(payload: {
+  companyName?: string;
+  contractOrgName?: string;
+  district?: string;
+  region?: string;
+  phone?: string;
+  email?: string;
+  logoName?: string;
+  logoDataUrl?: string;
+}): Promise<boolean> {
+  if (!inMemoryBearerToken) return false;
+  try {
+    const res = await fetch('/api/company/branding', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+

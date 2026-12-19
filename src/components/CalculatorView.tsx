@@ -53,7 +53,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Kikokotoo cha Mkopo (Loan Calculator)
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Kokotoa riba, kiasi cha rejesho kwa wiki/mwezi, tarehe ya kumaliza, na ratiba nzima ya malipo
           </p>
         </div>
@@ -70,7 +70,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               startDate,
             })
           }
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 whitespace-nowrap"
+          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 whitespace-nowrap"
         >
           <span>Tumia Kwenye Usajili wa Mteja</span>
           <ArrowRight className="w-4 h-4" />
@@ -206,19 +206,19 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
         <div className="lg:col-span-2 space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs text-slate-500">Jumla ya Riba</div>
-              <div className="mt-1 text-lg font-bold font-mono-num text-emerald-700">
+              <div className="text-xs font-medium text-slate-600">Jumla ya Riba</div>
+              <div className="mt-1 text-lg font-bold font-mono-num text-emerald-800">
                 {formatTZS(calc.totalInterest)}
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs text-slate-500">Jumla ya Kurejesha</div>
+              <div className="text-xs font-medium text-slate-600">Jumla ya Kurejesha</div>
               <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
                 {formatTZS(calc.totalPayable)}
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs text-slate-500">
+              <div className="text-xs font-medium text-slate-600">
                 Rejesho ({frequency === 'weekly' ? 'Kwa Wiki' : 'Kwa Mwezi'})
               </div>
               <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
@@ -226,7 +226,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs text-slate-500">Tarehe ya Kumaliza</div>
+              <div className="text-xs font-medium text-slate-600">Tarehe ya Kumaliza</div>
               <div className="mt-1 text-base font-bold text-slate-900">
                 {formatDateSW(calc.endDate)}
               </div>
@@ -241,7 +241,7 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
             </div>
             <div className="overflow-x-auto max-h-[420px]">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200 sticky top-0">
+                <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200 sticky top-0">
                   <tr>
                     <th className="text-left px-5 py-2.5">Awamu</th>
                     <th className="text-left px-5 py-2.5">Tarehe</th>
@@ -251,9 +251,9 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                     <th className="text-right px-5 py-2.5">Salio la Mtaji</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200">
                   {calc.schedule.map((row) => (
-                    <tr key={row.periodNumber} className="hover:bg-slate-50">
+                    <tr key={row.periodNumber} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                       <td className="px-5 py-2.5 text-xs font-medium text-slate-700">
                         #{row.periodNumber}
                       </td>
@@ -263,13 +263,13 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({
                       <td className="px-5 py-2.5 text-right font-mono-num text-slate-800">
                         {formatTZS(row.principalDue)}
                       </td>
-                      <td className="px-5 py-2.5 text-right font-mono-num text-emerald-700">
+                      <td className="px-5 py-2.5 text-right font-mono-num font-medium text-emerald-800">
                         {formatTZS(row.interestDue)}
                       </td>
                       <td className="px-5 py-2.5 text-right font-mono-num font-semibold text-slate-900">
                         {formatTZS(row.totalDue)}
                       </td>
-                      <td className="px-5 py-2.5 text-right font-mono-num text-slate-500">
+                      <td className="px-5 py-2.5 text-right font-mono-num text-slate-700">
                         {formatTZS(row.remainingPrincipalAfter)}
                       </td>
                     </tr>

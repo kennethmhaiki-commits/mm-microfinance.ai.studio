@@ -24,12 +24,14 @@ import {
   X,
 } from 'lucide-react';
 import { AuthSession, ViewTab } from '../types';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { hasTabAccess } from '../utils/permissions';
 
 interface SidebarProps {
   companyName: string;
   district: string;
   region?: string;
+  logoDataUrl?: string;
   activeTab: ViewTab;
   session: AuthSession | null;
   pendingApplicationsCount?: number;
@@ -66,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   companyName,
   district,
   region,
+  logoDataUrl,
   activeTab,
   session,
   pendingApplicationsCount = 0,
@@ -81,22 +84,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const visibleNavItems = NAV_ITEMS.filter((item) => hasTabAccess(session, item.id));
+  const hasLogo = isSafeCompanyLogoDataUrl(logoDataUrl);
 
   const navContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64">
-      <div className="flex items-center justify-between px-5 py-5 border-b border-slate-800">
-        <div className="min-w-0">
-          <div className="text-base font-bold tracking-tight text-white truncate">
-            {companyName || 'MM-MICROFINANCE'}
-          </div>
-          <div className="text-xs text-slate-400 truncate mt-0.5">
-            {district || 'TANDAHIMBA'}-{region || 'MTAA WA AMANI-MTWARA'}
+      <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          {hasLogo && (
+            <div className="w-10 h-10 rounded-lg bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src={logoDataUrl}
+                alt={`Logo ya ${companyName || 'Kampuni'}`}
+                className="max-w-full max-h-full object-contain"
+              />
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="text-base font-bold tracking-tight text-white truncate">
+              {companyName || 'MM-MICROFINANCE'}
+            </div>
+            <div className="text-xs text-slate-400 truncate mt-0.5">
+              {district || 'TANDAHIMBA'}-{region || 'MTAA WA AMANI-MTWARA'}
+            </div>
           </div>
         </div>
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
+          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md shrink-0"
           aria-label="Funga menyu"
         >
           <X className="w-5 h-5" />
@@ -120,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleNav(item.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-700 text-white'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >

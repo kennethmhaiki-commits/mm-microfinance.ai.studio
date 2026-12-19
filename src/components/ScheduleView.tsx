@@ -82,7 +82,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Ratiba ya Wateja Wanaopaswa Kulipa ({periodMode === 'week' ? 'Wiki Husika' : 'Mwezi Husika'})
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Kipindi: {formatDateSW(startRange)} hadi {formatDateSW(endRange)}
           </p>
         </div>
@@ -124,31 +124,31 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       {/* Period Expected Totals Split */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Mtaji Unaotarajiwa</div>
+          <div className="text-xs font-medium text-slate-600">Mtaji Unaotarajiwa</div>
           <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
             {formatTZS(totals.principal)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Riba Inayotarajiwa</div>
-          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-700">
+          <div className="text-xs font-medium text-slate-600">Riba Inayotarajiwa</div>
+          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-800">
             {formatTZS(totals.interest)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Jumla ya Ratiba</div>
+          <div className="text-xs font-medium text-slate-600">Jumla ya Ratiba</div>
           <div className="mt-1 text-lg font-bold font-mono-num text-slate-900">
             {formatTZS(totals.total)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Yaliyolipwa Tayari</div>
-          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-700">
+          <div className="text-xs font-medium text-slate-600">Yaliyolipwa Tayari</div>
+          <div className="mt-1 text-lg font-bold font-mono-num text-emerald-800">
             {formatTZS(totals.paid)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Bado Yanadaiwa</div>
+          <div className="text-xs font-medium text-slate-600">Bado Yanadaiwa</div>
           <div className="mt-1 text-lg font-bold font-mono-num text-red-700">
             {formatTZS(totals.remaining)}
           </div>
@@ -166,7 +166,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Tarehe</th>
                   <th className="text-left px-5 py-3">Mteja</th>
@@ -179,9 +179,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <th className="text-right px-5 py-3">Hatua</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200">
                 {scheduleRows.map((row) => (
-                  <tr key={`${row.loan.id}_${row.periodNumber}`} className="hover:bg-slate-50">
+                  <tr key={`${row.loan.id}_${row.periodNumber}`} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                     <td className="px-5 py-3 text-xs font-medium text-slate-900 whitespace-nowrap">
                       {formatDateSW(row.dueDate)}
                     </td>
@@ -189,17 +189,17 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       <div className="font-medium text-slate-900">
                         {row.customer?.fullName || 'Mteja'}
                       </div>
-                      <div className="text-xs text-slate-500 font-mono-num">
+                      <div className="text-xs text-slate-600 font-mono-num">
                         {row.customer?.phone} · {getFrequencyLabel(row.loan.frequency)}
                       </div>
                     </td>
-                    <td className="px-5 py-3 text-xs text-slate-600">
+                    <td className="px-5 py-3 text-xs text-slate-700">
                       #{row.periodNumber} / {row.loan.durationCount}
                     </td>
                     <td className="px-5 py-3 text-right font-mono-num text-slate-700">
                       {formatTZS(row.principalDue)}
                     </td>
-                    <td className="px-5 py-3 text-right font-mono-num text-emerald-700">
+                    <td className="px-5 py-3 text-right font-mono-num font-medium text-emerald-800">
                       {formatTZS(row.interestDue)}
                     </td>
                     <td className="px-5 py-3 text-right font-mono-num font-semibold text-slate-900">
@@ -210,10 +210,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                     </td>
                     <td className="px-5 py-3">
                       {row.state === 'paid' && (
-                        <span className="text-xs font-semibold text-emerald-700">Imelipwa</span>
+                        <span className="text-xs font-semibold text-emerald-800">Imelipwa</span>
                       )}
                       {row.state === 'partial' && (
-                        <span className="text-xs font-semibold text-amber-700">Nusu</span>
+                        <span className="text-xs font-semibold text-amber-800">Nusu</span>
                       )}
                       {row.state === 'pending' && (
                         <span className="text-xs font-semibold text-slate-700">Inasubiri</span>
@@ -228,7 +228,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenRepay(row.loan)}
-                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                           >
                             Pokea
                           </button>

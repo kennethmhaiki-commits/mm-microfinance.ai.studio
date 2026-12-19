@@ -115,9 +115,9 @@ const MONTH_FULL_SW = [
 ];
 
 const METHOD_COLORS: Record<PaymentMethod, string> = {
-  mobile_money: '#059669',
-  bank: '#1d4ed8',
-  cash: '#d97706',
+  mobile_money: '#047857',
+  bank: '#1e40af',
+  cash: '#b45309',
 };
 
 function formatCompactAxisTZS(value: number): string {
@@ -672,13 +672,13 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
         name: 'Principal (Mtaji)',
         amount: summary.principal,
         sharePct: summary.principalShareOfPI,
-        color: '#1d4ed8',
+        color: '#1e40af',
       },
       {
         name: 'Riba (Interest)',
         amount: summary.interest,
         sharePct: summary.interestShareOfPI,
-        color: '#059669',
+        color: '#047857',
       },
     ],
     [summary.principal, summary.interest, summary.principalShareOfPI, summary.interestShareOfPI],
@@ -857,7 +857,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
               <span>{company.companyName}</span>
               <span aria-hidden="true">·</span>
               <span>Chanzo: Data za Marejesho (Repayments)</span>
@@ -869,10 +869,10 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
             <h2 className="mt-1 text-xl font-bold text-slate-900">
               Ripoti ya Mapato: Riba dhidi ya Principal
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-600">
               Chuja mapato kwa aina ya mkopo na muda uliowekwa · Kipindi:{' '}
-              <span className="font-semibold text-slate-700">{periodLabel}</span> · Aina:{' '}
-              <span className="font-semibold text-slate-700">{loanTypeLabel}</span>
+              <span className="font-semibold text-slate-800">{periodLabel}</span> · Aina:{' '}
+              <span className="font-semibold text-slate-800">{loanTypeLabel}</span>
             </p>
           </div>
 
@@ -1017,17 +1017,17 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-start justify-between gap-3">
-            <span className="text-xs font-medium text-slate-600">
+            <span className="text-xs font-medium text-slate-700">
               Jumla ya Riba (Interest)
             </span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-2.5 text-2xl font-bold font-mono-num text-emerald-700">
+          <div className="mt-2.5 text-2xl font-bold font-mono-num text-emerald-800">
             {formatTZS(summary.interest)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-1.5 text-xs text-slate-600 font-mono-num">
             {summary.interestShareOfPI.toFixed(1)}% ya (Riba + Principal) · Adhabu{' '}
             {formatTZS(summary.penalty)}
           </div>
@@ -1035,17 +1035,17 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-start justify-between gap-3">
-            <span className="text-xs font-medium text-slate-600">
+            <span className="text-xs font-medium text-slate-700">
               Jumla ya Principal (Mtaji)
             </span>
-            <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center shrink-0">
               <BarChart3 className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-2.5 text-2xl font-bold font-mono-num text-blue-800">
+          <div className="mt-2.5 text-2xl font-bold font-mono-num text-blue-900">
             {formatTZS(summary.principal)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-1.5 text-xs text-slate-600 font-mono-num">
             {summary.principalShareOfPI.toFixed(1)}% ya (Riba + Principal) ·{' '}
             {summary.total > 0
               ? `${((summary.principal / summary.total) * 100).toFixed(1)}% ya jumla`
@@ -1055,10 +1055,10 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-start justify-between gap-3">
-            <span className="text-xs font-medium text-slate-600">
+            <span className="text-xs font-medium text-slate-700">
               Riba dhidi ya Principal
             </span>
-            <div className="w-8 h-8 rounded-lg bg-slate-800 text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
               <Scale className="w-4 h-4" />
             </div>
           </div>
@@ -1067,34 +1067,34 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
           </div>
           <div className="mt-2 w-full h-2 rounded-full bg-slate-100 overflow-hidden flex">
             <div
-              className="bg-emerald-600 h-full transition-all"
+              className="bg-emerald-700 h-full transition-all"
               style={{ width: `${summary.interestShareOfPI}%` }}
               title={`Riba: ${summary.interestShareOfPI.toFixed(1)}%`}
             />
             <div
-              className="bg-blue-700 h-full transition-all"
+              className="bg-blue-800 h-full transition-all"
               style={{ width: `${summary.principalShareOfPI}%` }}
               title={`Principal: ${summary.principalShareOfPI.toFixed(1)}%`}
             />
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-1.5 text-xs text-slate-600 font-mono-num">
             Uwiano wa Riba/Principal: {summary.interestToPrincipalRatio.toFixed(1)}%
           </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="flex items-start justify-between gap-3">
-            <span className="text-xs font-medium text-slate-600">
+            <span className="text-xs font-medium text-slate-700">
               Jumla Kuu ya Mapato
             </span>
-            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 text-slate-800 flex items-center justify-center shrink-0">
               <Wallet className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2.5 text-2xl font-bold font-mono-num text-slate-900">
             {formatTZS(summary.total)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 font-mono-num">
+          <div className="mt-1.5 text-xs text-slate-600 font-mono-num">
             Risiti {summary.count} · Wastani {formatTZS(summary.avgPerReceipt)}/risiti
           </div>
         </div>
@@ -1108,7 +1108,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
             <h3 className="text-base font-semibold text-slate-900">
               Jumla ya Riba dhidi ya Principal
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-0.5">
               {periodLabel} · {loanTypeLabel}
             </p>
           </div>
@@ -1169,7 +1169,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   <div className="py-2.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <span
-                        className="w-2.5 h-2.5 rounded-xs bg-emerald-600 shrink-0"
+                        className="w-2.5 h-2.5 rounded-xs bg-emerald-700 shrink-0"
                         aria-hidden="true"
                       />
                       <span className="font-medium text-slate-900">Riba (Mapato ya Riba)</span>
@@ -1254,14 +1254,14 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       <Bar
                         dataKey="principal"
                         name="Principal (Mtaji)"
-                        fill="#1d4ed8"
+                        fill="#1e40af"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={36}
                       />
                       <Bar
                         dataKey="interest"
                         name="Riba (Interest)"
-                        fill="#059669"
+                        fill="#047857"
                         radius={[4, 4, 0, 0]}
                         maxBarSize={36}
                       />
@@ -1269,18 +1269,18 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   </ResponsiveContainer>
                 </div>
 
-                <div className="overflow-x-auto border-t border-slate-100 pt-2">
+                <div className="overflow-x-auto border-t border-slate-200 pt-2">
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="text-slate-500 border-b border-slate-100">
-                        <th className="text-left py-2 font-semibold">Aina ya Mkopo</th>
-                        <th className="text-right py-2 font-semibold">Risiti</th>
-                        <th className="text-right py-2 font-semibold">Principal</th>
-                        <th className="text-right py-2 font-semibold">Riba</th>
-                        <th className="text-right py-2 font-semibold">Jumla</th>
+                      <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                        <th className="text-left px-2 py-2 font-semibold">Aina ya Mkopo</th>
+                        <th className="text-right px-2 py-2 font-semibold">Risiti</th>
+                        <th className="text-right px-2 py-2 font-semibold">Principal</th>
+                        <th className="text-right px-2 py-2 font-semibold">Riba</th>
+                        <th className="text-right px-2 py-2 font-semibold">Jumla</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-slate-200">
                       {loanTypeBreakdown.map((lt) => (
                         <tr
                           key={lt.loanType}
@@ -1290,20 +1290,20 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                             );
                             setSelectedBucketKey(null);
                           }}
-                          className="cursor-pointer hover:bg-slate-50 transition-colors"
+                          className="cursor-pointer even:bg-slate-50/70 hover:bg-slate-100/70 transition-colors"
                           title="Bofya kuchuja kwa aina hii ya mkopo"
                         >
-                          <td className="py-2 font-medium text-slate-900">{lt.loanType}</td>
-                          <td className="py-2 text-right font-mono-num text-slate-600">
+                          <td className="px-2 py-2 font-medium text-slate-900">{lt.loanType}</td>
+                          <td className="px-2 py-2 text-right font-mono-num text-slate-700">
                             {lt.count}
                           </td>
-                          <td className="py-2 text-right font-mono-num text-blue-800 font-semibold">
+                          <td className="px-2 py-2 text-right font-mono-num text-blue-900 font-semibold">
                             {formatTZS(lt.principal)}
                           </td>
-                          <td className="py-2 text-right font-mono-num text-emerald-700 font-semibold">
+                          <td className="px-2 py-2 text-right font-mono-num text-emerald-800 font-semibold">
                             {formatTZS(lt.interest)}
                           </td>
-                          <td className="py-2 text-right font-mono-num font-bold text-slate-900">
+                          <td className="px-2 py-2 text-right font-mono-num font-bold text-slate-900">
                             {formatTZS(lt.total)}
                           </td>
                         </tr>
@@ -1408,7 +1408,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenCollections}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 transition-colors"
                 >
                   <Receipt className="w-3.5 h-3.5" />
                   <span>Nenda Kwenye Marejesho &amp; Risiti</span>
@@ -1442,14 +1442,14 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                     <Bar
                       dataKey="principal"
                       name="Principal (Mtaji)"
-                      fill="#1d4ed8"
+                      fill="#1e40af"
                       radius={[4, 4, 0, 0]}
                       maxBarSize={28}
                     />
                     <Bar
                       dataKey="interest"
                       name="Riba (Interest)"
-                      fill="#059669"
+                      fill="#047857"
                       radius={[4, 4, 0, 0]}
                       maxBarSize={28}
                     />
@@ -1479,21 +1479,21 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       dataKey="principal"
                       name="Principal (Mtaji)"
                       stackId="mapato"
-                      fill="#1d4ed8"
+                      fill="#1e40af"
                       maxBarSize={44}
                     />
                     <Bar
                       dataKey="interest"
                       name="Riba (Interest)"
                       stackId="mapato"
-                      fill="#059669"
+                      fill="#047857"
                       maxBarSize={44}
                     />
                     <Bar
                       dataKey="penalty"
                       name="Adhabu"
                       stackId="mapato"
-                      fill="#d97706"
+                      fill="#b45309"
                       radius={[4, 4, 0, 0]}
                       maxBarSize={44}
                     />
@@ -1505,12 +1505,12 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                   >
                     <defs>
                       <linearGradient id="revTotalGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#0f172a" stopOpacity={0.2} />
+                        <stop offset="5%" stopColor="#0f172a" stopOpacity={0.18} />
                         <stop offset="95%" stopColor="#0f172a" stopOpacity={0.02} />
                       </linearGradient>
                       <linearGradient id="revInterestGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#059669" stopOpacity={0.28} />
-                        <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
+                        <stop offset="5%" stopColor="#047857" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#047857" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
@@ -1542,7 +1542,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       type="monotone"
                       dataKey="principal"
                       name="Principal (Mtaji)"
-                      stroke="#1d4ed8"
+                      stroke="#1e40af"
                       strokeWidth={2}
                       fillOpacity={0}
                     />
@@ -1550,7 +1550,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                       type="monotone"
                       dataKey="interest"
                       name="Riba (Interest)"
-                      stroke="#059669"
+                      stroke="#047857"
                       strokeWidth={2}
                       fill="url(#revInterestGrad)"
                     />
@@ -1676,7 +1676,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
               </div>
             ) : (
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                   <tr>
                     <th className="text-left px-5 py-2.5 font-semibold">Tarehe &amp; Risiti</th>
                     <th className="text-left px-5 py-2.5 font-semibold">Mteja &amp; Mkopo</th>
@@ -1684,29 +1684,29 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                     <th className="text-right px-5 py-2.5 font-semibold">Jumla</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200">
                   {selectedBucketReceipts.slice(0, 8).map((rep) => {
                     const cust = customersById.get(rep.customerId);
                     const loanTypeName = getRepaymentLoanType(rep);
                     return (
-                      <tr key={rep.id} className="hover:bg-slate-50">
+                      <tr key={rep.id} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                         <td className="px-5 py-2.5 whitespace-nowrap">
                           <div className="font-mono-num font-semibold text-slate-900">
                             {rep.receiptNumber}
                           </div>
-                          <div className="text-slate-500">{formatDateSW(rep.paymentDate)}</div>
+                          <div className="text-slate-600">{formatDateSW(rep.paymentDate)}</div>
                         </td>
                         <td className="px-5 py-2.5">
                           <div className="font-medium text-slate-900">
                             {cust?.fullName || 'Mteja'}
                           </div>
-                          <div className="text-slate-500">
+                          <div className="text-slate-600">
                             {loanTypeName} · {getPaymentMethodLabel(rep.paymentMethod)}
                           </div>
                         </td>
                         <td className="px-5 py-2.5 text-right font-mono-num whitespace-nowrap">
-                          <div className="text-blue-800">{formatTZS(rep.principalPortion)}</div>
-                          <div className="text-emerald-700">Riba {formatTZS(rep.interestPortion)}</div>
+                          <div className="text-blue-900">{formatTZS(rep.principalPortion)}</div>
+                          <div className="text-emerald-800">Riba {formatTZS(rep.interestPortion)}</div>
                         </td>
                         <td className="px-5 py-2.5 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
                           {formatTZS(rep.amount)}
@@ -1728,14 +1728,14 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
             <h3 className="text-base font-semibold text-slate-900">
               Jedwali la Mapato: {periodLabel}
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-0.5">
               {loanTypeLabel} · Bofya safu yoyote kukagua orodha ya risiti zake
             </p>
           </div>
-          <div className="text-xs font-mono-num text-slate-600">
-            Riba: <strong className="text-emerald-700">{formatTZS(summary.interest)}</strong>{' '}
+          <div className="text-xs font-mono-num text-slate-700">
+            Riba: <strong className="text-emerald-800">{formatTZS(summary.interest)}</strong>{' '}
             <span aria-hidden="true">·</span> Principal:{' '}
-            <strong className="text-blue-800">{formatTZS(summary.principal)}</strong>{' '}
+            <strong className="text-blue-900">{formatTZS(summary.principal)}</strong>{' '}
             <span aria-hidden="true">·</span> Jumla:{' '}
             <strong className="text-slate-900">{formatTZS(summary.total)}</strong>
           </div>
@@ -1743,7 +1743,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+            <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
               <tr>
                 <th className="text-left px-6 py-3">
                   {isDailyGranularity ? 'Tarehe' : 'Mwezi'}
@@ -1757,7 +1757,7 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                 <th className="text-right px-6 py-3">Mchango (%)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {timeSeries.map((row) => {
                 const isSelected = activeBucketMeta?.key === row.key;
                 const pi = row.principal + row.interest;
@@ -1769,29 +1769,29 @@ export const RevenueReportView: React.FC<RevenueReportViewProps> = ({
                     key={row.key}
                     onClick={() => setSelectedBucketKey(row.key)}
                     className={`cursor-pointer transition-colors ${
-                      isSelected ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
+                      isSelected ? 'bg-emerald-50/70' : 'even:bg-slate-50/70 hover:bg-slate-100/70'
                     }`}
                   >
                     <td className="px-6 py-2.5 font-medium text-slate-900">{row.fullLabel}</td>
                     <td className="px-6 py-2.5 text-right font-mono-num text-slate-700">
                       {row.count}
                     </td>
-                    <td className="px-6 py-2.5 text-right font-mono-num font-semibold text-blue-800">
+                    <td className="px-6 py-2.5 text-right font-mono-num font-semibold text-blue-900">
                       {formatTZS(row.principal)}
                     </td>
-                    <td className="px-6 py-2.5 text-right font-mono-num font-semibold text-emerald-700">
+                    <td className="px-6 py-2.5 text-right font-mono-num font-semibold text-emerald-800">
                       {formatTZS(row.interest)}
                     </td>
-                    <td className="px-6 py-2.5 text-right font-mono-num text-amber-700">
+                    <td className="px-6 py-2.5 text-right font-mono-num text-amber-800">
                       {formatTZS(row.penalty)}
                     </td>
                     <td className="px-6 py-2.5 text-right font-mono-num font-bold text-slate-900">
                       {formatTZS(row.total)}
                     </td>
-                    <td className="px-6 py-2.5 text-right font-mono-num text-slate-600">
+                    <td className="px-6 py-2.5 text-right font-mono-num text-slate-700">
                       {ribaPct}%
                     </td>
-                    <td className="px-6 py-2.5 text-right font-mono-num text-slate-600">
+                    <td className="px-6 py-2.5 text-right font-mono-num text-slate-700">
                       {sharePct}%
                     </td>
                   </tr>

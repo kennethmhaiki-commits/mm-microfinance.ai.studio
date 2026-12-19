@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Download, Printer, X } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
 import { OfficeStamp } from './OfficeStamp';
 import {
   formatDateSW,
@@ -113,16 +114,34 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
 
         {/* Scrollable Statement Body */}
         <div className="p-6 space-y-6 overflow-y-auto print-only-area" id="printable-statement">
-          <div className="hidden print:block pb-3 border-b-2 border-slate-900 text-center">
-            <div className="text-base font-bold text-slate-900 uppercase">
-              {company.companyName} {company.district || 'TANDAHIMBA'}-
-              {company.region || 'MTAA WA AMANI-MTWARA'}
+          <div className="pb-3 border-b-2 border-slate-900 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              {isSafeCompanyLogoDataUrl(company.logoDataUrl) && (
+                <div className="w-12 h-12 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                  <img
+                    src={company.logoDataUrl}
+                    alt={`Logo ya ${company.companyName}`}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-base font-bold text-slate-900 uppercase truncate">
+                  {company.companyName}
+                </div>
+                <div className="text-xs text-slate-600 truncate">
+                  {company.district || 'TANDAHIMBA'}-{company.region || 'MTAA WA AMANI-MTWARA'}
+                  {company.phone ? ` · Simu: ${company.phone}` : ''}
+                </div>
+              </div>
             </div>
-            <div className="text-xs font-semibold text-slate-700 mt-0.5">
-              TAARIFA YA MTEJA NA MIKOPO (CUSTOMER STATEMENT)
-            </div>
-            <div className="text-xs text-slate-500 mt-0.5">
-              {customer.fullName} · {customer.phone} · Tarehe: {formatDateSW(today)}
+            <div className="text-right">
+              <div className="text-xs font-bold text-slate-800">
+                TAARIFA YA MTEJA NA MIKOPO
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                Tarehe: {formatDateSW(today)}
+              </div>
             </div>
           </div>
           {/* Customer & Guarantor Details */}

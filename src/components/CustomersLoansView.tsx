@@ -361,7 +361,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
           <h2 className="text-lg font-bold text-slate-900">
             Usajili wa Wateja & Utoaji wa Mikopo
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-600 mt-0.5">
             Sajili mteja, weka mkopo na riba hapo hapo, hariri au futa waliomaliza
           </p>
         </div>
@@ -841,27 +841,27 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
               </div>
 
               {/* Live Calculation Summary */}
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+              <div className="p-4 bg-slate-100 border border-slate-300 rounded-lg grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
                 <div>
-                  <div className="text-slate-500">Mtaji</div>
+                  <div className="font-medium text-slate-600">Mtaji</div>
                   <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
                     {formatTZS(previewCalc.principal)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Jumla ya Riba</div>
-                  <div className="font-mono-num font-semibold text-emerald-700 mt-0.5">
+                  <div className="font-medium text-slate-600">Jumla ya Riba</div>
+                  <div className="font-mono-num font-semibold text-emerald-800 mt-0.5">
                     {formatTZS(previewCalc.totalInterest)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Jumla ya Kurejesha</div>
+                  <div className="font-medium text-slate-600">Jumla ya Kurejesha</div>
                   <div className="font-mono-num font-bold text-slate-900 mt-0.5">
                     {formatTZS(previewCalc.totalPayable)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">
+                  <div className="font-medium text-slate-600">
                     Rejesho ({frequency === 'weekly' ? 'Kwa Wiki' : 'Kwa Mwezi'})
                   </div>
                   <div className="font-mono-num font-semibold text-slate-900 mt-0.5">
@@ -869,7 +869,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Tarehe ya Kumaliza</div>
+                  <div className="font-medium text-slate-600">Tarehe ya Kumaliza</div>
                   <div className="font-semibold text-slate-900 mt-0.5">
                     {formatDateSW(previewCalc.endDate)}
                   </div>
@@ -895,7 +895,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
             <button
               type="submit"
               disabled={saving}
-              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-60"
+              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60"
             >
               {saving
                 ? 'Inahifadhi...'
@@ -956,7 +956,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
+              <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Mteja & Mdhamini</th>
                   <th className="text-left px-5 py-3">Mtaa / Dhamana</th>
@@ -967,18 +967,18 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                   <th className="text-right px-5 py-3">Vitendo</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200">
                 {customerSummaries.map((row) => (
-                  <tr key={row.customer.id} className="hover:bg-slate-50">
+                  <tr key={row.customer.id} className="even:bg-slate-50/70 hover:bg-slate-100/70">
                     <td className="px-5 py-3.5">
                       <div className="font-semibold text-slate-900">
                         {row.customer.fullName}
                       </div>
-                      <div className="text-xs text-slate-500 font-mono-num">
+                      <div className="text-xs text-slate-600 font-mono-num">
                         {row.customer.phone} · Shahidi: {row.customer.witnessName}
                       </div>
                       {row.customer.email && (
-                        <div className="text-xs text-slate-500 mt-0.5">
+                        <div className="text-xs text-slate-600 mt-0.5">
                           {row.customer.email}
                         </div>
                       )}
@@ -989,15 +989,15 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                         onPreview={() => setIdPreviewCustomer(row.customer)}
                       />
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-slate-600">
+                    <td className="px-5 py-3.5 text-xs text-slate-700">
                       <div>
                         {row.customer.street}, {row.customer.district}
                       </div>
-                      <div className="text-slate-500 mt-0.5">
+                      <div className="text-slate-600 mt-0.5">
                         Dhamana: {row.customer.collateral || '-'}
                       </div>
                       {(row.customer.bankAccountNumber || row.customer.checkNumber) && (
-                        <div className="text-slate-700 font-mono-num mt-0.5">
+                        <div className="text-slate-800 font-mono-num mt-0.5">
                           {row.customer.bankName && row.customer.bankAccountNumber
                             ? `${row.customer.bankName}: ${row.customer.bankAccountNumber}`
                             : ''}
@@ -1011,7 +1011,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                     <td className="px-5 py-3.5 text-right font-mono-num text-slate-900">
                       {formatTZS(row.totalLoaned)}
                     </td>
-                    <td className="px-5 py-3.5 text-right font-mono-num text-emerald-700">
+                    <td className="px-5 py-3.5 text-right font-mono-num font-medium text-emerald-800">
                       {formatTZS(row.totalPaid)}
                     </td>
                     <td className="px-5 py-3.5 text-right font-mono-num font-bold text-slate-900">
@@ -1019,13 +1019,13 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                     </td>
                     <td className="px-5 py-3.5">
                       {row.loans.length === 0 ? (
-                        <span className="text-xs text-slate-500">Hana Mkopo</span>
+                        <span className="text-xs text-slate-600">Hana Mkopo</span>
                       ) : row.allCompleted ? (
-                        <span className="text-xs font-semibold text-emerald-700">
+                        <span className="text-xs font-semibold text-emerald-800">
                           Amemaliza
                         </span>
                       ) : (
-                        <span className="text-xs font-semibold text-amber-700">
+                        <span className="text-xs font-semibold text-amber-800">
                           Anaendelea
                         </span>
                       )}
@@ -1036,7 +1036,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenRepay(row.latestLoan!)}
-                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 whitespace-nowrap"
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap"
                           >
                             Lipa
                           </button>
@@ -1728,10 +1728,10 @@ const AddLoanModal: React.FC<{
             />
           </div>
 
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs flex flex-wrap justify-between gap-2">
-            <span>Jumla ya Kurejesha: <strong>{formatTZS(calc.totalPayable)}</strong></span>
-            <span>Rejesho: <strong>{formatTZS(calc.installmentAmount)}</strong></span>
-            <span>Mwisho: <strong>{formatDateSW(calc.endDate)}</strong></span>
+          <div className="p-3 bg-slate-100 border border-slate-300 rounded-lg text-xs text-slate-800 flex flex-wrap justify-between gap-2">
+            <span>Jumla ya Kurejesha: <strong className="text-slate-900">{formatTZS(calc.totalPayable)}</strong></span>
+            <span>Rejesho: <strong className="text-slate-900">{formatTZS(calc.installmentAmount)}</strong></span>
+            <span>Mwisho: <strong className="text-slate-900">{formatDateSW(calc.endDate)}</strong></span>
           </div>
 
           {formError && (
@@ -1751,7 +1751,7 @@ const AddLoanModal: React.FC<{
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
             >
               {saving ? 'Inahifadhi...' : 'Thibitisha Mkopo'}
             </button>

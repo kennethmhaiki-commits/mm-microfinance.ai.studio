@@ -152,7 +152,7 @@ export const RepayModal: React.FC<RepayModalProps> = ({
             <h3 className="text-base font-semibold text-slate-900">
               Pokea Rejesho & Toa Risiti
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-0.5">
               {customer.fullName} · Salio: {formatTZS(remaining)}
             </p>
           </div>
@@ -320,31 +320,31 @@ export const RepayModal: React.FC<RepayModalProps> = ({
             </div>
           )}
 
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5 text-xs">
-            <div className="font-semibold text-slate-800">
+          <div className="p-3.5 bg-slate-100 border border-slate-300 rounded-lg space-y-1.5 text-xs">
+            <div className="font-semibold text-slate-900">
               Mgawanyo wa Rejesho Hili
             </div>
-            <div className="flex justify-between text-slate-600">
+            <div className="flex justify-between text-slate-700">
               <span>Mtaji (Principal)</span>
               <span className="font-mono-num font-medium text-slate-900">
                 {formatTZS(split.principalPortion)}
               </span>
             </div>
-            <div className="flex justify-between text-slate-600">
+            <div className="flex justify-between text-slate-700">
               <span>Riba (Interest)</span>
               <span className="font-mono-num font-medium text-slate-900">
                 {formatTZS(split.interestPortion)}
               </span>
             </div>
             {split.penaltyPortion > 0 && (
-              <div className="flex justify-between text-amber-700">
+              <div className="flex justify-between text-amber-800">
                 <span>Adhabu (Penalty)</span>
                 <span className="font-mono-num font-medium">
                   {formatTZS(split.penaltyPortion)}
                 </span>
               </div>
             )}
-            <div className="pt-1.5 border-t border-slate-200 flex justify-between font-semibold text-slate-900">
+            <div className="pt-1.5 border-t border-slate-300 flex justify-between font-semibold text-slate-900">
               <span>Salio Baada ya Malipo</span>
               <span className="font-mono-num">
                 {formatTZS(Math.max(0, remaining - numericAmount))}
@@ -382,7 +382,7 @@ export const RepayModal: React.FC<RepayModalProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-60"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60"
             >
               {submitting ? 'Inahifadhi...' : 'Hifadhi Malipo & Toa Risiti'}
             </button>

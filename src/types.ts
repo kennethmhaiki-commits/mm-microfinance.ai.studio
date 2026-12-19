@@ -90,6 +90,8 @@ export interface CompanySettings {
   lenderWitnessName: string;
   defaultPenaltyPercent: number;
   paymentChannelsNote?: string;
+  logoName?: string;
+  logoDataUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
