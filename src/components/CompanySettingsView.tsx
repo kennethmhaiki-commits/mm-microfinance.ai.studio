@@ -14,10 +14,10 @@ import {
 import { formatFirestoreErrorForUser } from '../services/dataStore';
 import { CompanySettings } from '../types';
 import {
-  getEffectiveCompanyLogoSrc,
   isSafeCompanyLogoDataUrl,
   processCompanyLogoFile,
 } from '../utils/companyLogo';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import {
   getOfficialApplyUrl,
   OFFICIAL_COMPANY_EMAIL,
@@ -266,8 +266,8 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <div className="w-20 h-20 rounded-full bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-0.5 shrink-0 shadow-sm">
-                <img
-                  src={getEffectiveCompanyLogoSrc(form.logoDataUrl)}
+                <CompanyLogoImage
+                  logoDataUrl={form.logoDataUrl}
                   alt={`Logo ya ${form.companyName || 'MM-MICROFINANCE'}`}
                   className="w-full h-full object-contain rounded-full"
                 />

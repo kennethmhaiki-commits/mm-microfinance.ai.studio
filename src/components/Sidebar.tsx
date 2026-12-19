@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuthSession, ViewTab } from '../types';
-import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import { hasTabAccess } from '../utils/permissions';
 
 interface SidebarProps {
@@ -84,15 +84,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const visibleNavItems = NAV_ITEMS.filter((item) => hasTabAccess(session, item.id));
-  const effectiveLogoSrc = getEffectiveCompanyLogoSrc(logoDataUrl);
 
   const navContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100 w-64">
       <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-slate-800">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-full bg-white p-0.5 ring-2 ring-amber-400/50 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
-            <img
-              src={effectiveLogoSrc}
+          <div className="w-12 h-12 rounded-full bg-white p-0.5 ring-2 ring-amber-400/75 shadow-md flex items-center justify-center shrink-0 overflow-hidden">
+            <CompanyLogoImage
+              logoDataUrl={logoDataUrl}
               alt={`Logo ya ${companyName || 'MM-MICROFINANCE'}`}
               className="w-full h-full object-contain rounded-full"
             />

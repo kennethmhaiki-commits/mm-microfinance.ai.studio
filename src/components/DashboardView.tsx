@@ -38,10 +38,8 @@ import {
   tomorrowISO,
 } from '../utils/finance';
 import { buildMailtoHref, PushPermissionState } from '../services/notifications';
-import {
-  getEffectiveCompanyLogoSrc,
-  isSafeCompanyLogoDataUrl,
-} from '../utils/companyLogo';
+import { isSafeCompanyLogoDataUrl } from '../utils/companyLogo';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import { DashboardTaskInput, DashboardTasksSection } from './DashboardTasksSection';
 import { MonthlyFirestoreSummarySection } from './MonthlyFirestoreSummarySection';
 import { RevenueBarChart } from './RevenueBarChart';
@@ -325,12 +323,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* Hero Portfolio Overview */}
-      <section className="bg-slate-900 border border-slate-800 text-white rounded-2xl p-6">
-        <div className="flex flex-wrap items-center justify-between gap-6">
+      <section className="relative overflow-hidden bg-slate-900 border border-slate-800 text-white rounded-2xl p-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none hidden md:flex absolute -right-10 top-1/2 -translate-y-1/2 w-56 h-56 rounded-full bg-white p-2 opacity-[0.16] items-center justify-center overflow-hidden"
+        >
+          <CompanyLogoImage
+            logoDataUrl={company.logoDataUrl}
+            alt=""
+            className="w-full h-full object-contain rounded-full"
+          />
+        </div>
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-start gap-4 max-w-2xl">
-            <div className="w-20 h-20 rounded-full bg-white p-0.5 ring-2 ring-amber-400/70 shrink-0 flex items-center justify-center overflow-hidden shadow-lg">
-              <img
-                src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+            <div className="w-24 h-24 rounded-full bg-white p-1 ring-2 ring-amber-400/80 shrink-0 flex items-center justify-center overflow-hidden shadow-xl">
+              <CompanyLogoImage
+                logoDataUrl={company.logoDataUrl}
                 alt={`Logo ya ${company.companyName}`}
                 className="w-full h-full object-contain rounded-full"
               />

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { CompanySettings, Customer, Loan } from '../types';
 import { downloadLoanContractPdf } from '../services/pdfStatement';
-import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildSwahiliContractHtml,
@@ -716,8 +716,8 @@ export const ContractView: React.FC<ContractViewProps> = ({
             <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-300 mb-5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-12 h-12 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
-                  <img
-                    src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+                  <CompanyLogoImage
+                    logoDataUrl={company.logoDataUrl}
                     alt={`Logo ya ${companyName}`}
                     className="w-full h-full object-contain rounded-full"
                   />

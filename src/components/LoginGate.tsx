@@ -40,8 +40,8 @@ import {
   OFFICIAL_DOMAIN,
   todayISO,
 } from '../utils/finance';
-import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
 import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { FallingBanknotesBg } from './FallingBanknotesBg';
 import { IdAttachmentField } from './IdAttachmentControls';
@@ -370,9 +370,9 @@ export const LoginGate: React.FC<LoginGateProps> = ({
 
       {/* Calm, steady welcome header */}
       <div className="relative z-10 mb-5 text-center max-w-xl px-4">
-        <div className="w-24 h-24 mx-auto mb-3.5 rounded-full bg-white p-1 shadow-xl ring-2 ring-amber-400/60 flex items-center justify-center overflow-hidden">
-          <img
-            src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+        <div className="w-28 h-28 mx-auto mb-3.5 rounded-full bg-white p-1.5 shadow-2xl ring-2 ring-amber-400/80 flex items-center justify-center overflow-hidden">
+          <CompanyLogoImage
+            logoDataUrl={company.logoDataUrl}
             alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
             className="w-full h-full object-contain rounded-full"
           />
@@ -397,9 +397,9 @@ export const LoginGate: React.FC<LoginGateProps> = ({
         <div className="p-6 pb-5 border-b border-slate-200 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-white border border-slate-200 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
-                <img
-                  src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+              <div className="w-14 h-14 rounded-full bg-white border border-slate-200 ring-1 ring-amber-400/60 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+                <CompanyLogoImage
+                  logoDataUrl={company.logoDataUrl}
                   alt={`Logo ya ${company.companyName || 'MM-MICROFINANCE'}`}
                   className="w-full h-full object-contain rounded-full"
                 />

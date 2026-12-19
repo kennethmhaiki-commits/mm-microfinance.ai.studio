@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Download, Printer, X } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
-import { getEffectiveCompanyLogoSrc } from '../utils/companyLogo';
+import { CompanyLogoImage } from './CompanyLogoImage';
 import { OfficeStamp } from './OfficeStamp';
 import {
   formatDateSW,
@@ -117,8 +117,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
           <div className="pb-3 border-b-2 border-slate-900 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-14 h-14 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
-                <img
-                  src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+                <CompanyLogoImage
+                  logoDataUrl={company.logoDataUrl}
                   alt={`Logo ya ${company.companyName}`}
                   className="w-full h-full object-contain rounded-full"
                 />

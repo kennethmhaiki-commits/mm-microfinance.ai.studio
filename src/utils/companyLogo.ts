@@ -1,6 +1,7 @@
+import bundledCompanyLogoUrl from '../assets/images/mm_microfinance_logo.jpg';
 import { readFileAsDataUrl } from './idAttachment';
 
-export const DEFAULT_COMPANY_LOGO_PATH = '/assets/aistudio/1797602568465_9ae3b1c0.jpg';
+export const DEFAULT_COMPANY_LOGO_PATH = bundledCompanyLogoUrl;
 export const DEFAULT_COMPANY_LOGO_NAME = 'MM-MICROFINANCE-Logo.jpg';
 
 const MAX_LOGO_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -119,6 +120,13 @@ export function getEffectiveExportLogoSrc(logoDataUrl?: string): string {
   }
   if (cachedDefaultLogoDataUrl) {
     return cachedDefaultLogoDataUrl;
+  }
+  if (
+    DEFAULT_COMPANY_LOGO_PATH.startsWith('data:') ||
+    DEFAULT_COMPANY_LOGO_PATH.startsWith('http://') ||
+    DEFAULT_COMPANY_LOGO_PATH.startsWith('https://')
+  ) {
+    return DEFAULT_COMPANY_LOGO_PATH;
   }
   if (typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}${DEFAULT_COMPANY_LOGO_PATH}`;

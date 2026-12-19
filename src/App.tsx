@@ -5,6 +5,7 @@ import { ApplicationsView } from './components/ApplicationsView';
 import { BankDirectDebitView } from './components/BankDirectDebitView';
 import { CalculatorView } from './components/CalculatorView';
 import { CollectionsReceiptsView } from './components/CollectionsReceiptsView';
+import { CompanyLogoImage } from './components/CompanyLogoImage';
 import { CompanyLogoWatermark } from './components/CompanyLogoWatermark';
 import { CompanySettingsView } from './components/CompanySettingsView';
 import { ContractView } from './components/ContractView';
@@ -79,7 +80,6 @@ import {
 } from './services/notifications';
 import { sendBulkSmsViaApi, sendSmsViaApi } from './services/smsApi';
 import {
-  getEffectiveCompanyLogoSrc,
   isSafeCompanyLogoDataUrl,
   processCompanyLogoFile,
 } from './utils/companyLogo';
@@ -2387,9 +2387,9 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="w-11 h-11 rounded-full bg-white border border-slate-200 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
-              <img
-                src={getEffectiveCompanyLogoSrc(company.logoDataUrl)}
+            <div className="w-12 h-12 rounded-full bg-white border border-slate-200 ring-1 ring-amber-400/60 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
+              <CompanyLogoImage
+                logoDataUrl={company.logoDataUrl}
                 alt={`Logo ya ${company.companyName}`}
                 className="w-full h-full object-contain rounded-full"
               />
