@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Cloud, Globe, Lock, LogOut, Menu, UploadCloud, UserPlus } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Cloud,
+  Globe,
+  Lock,
+  LogOut,
+  Menu,
+  PanelLeft,
+  PanelRight,
+  UploadCloud,
+  UserPlus,
+} from 'lucide-react';
 import { ApplicationsView } from './components/ApplicationsView';
 import { BankDirectDebitView } from './components/BankDirectDebitView';
 import { CalculatorView } from './components/CalculatorView';
@@ -26,7 +37,7 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { RepayModal } from './components/RepayModal';
 import { RevenueReportView } from './components/RevenueReportView';
 import { ScheduleView } from './components/ScheduleView';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SidebarSide } from './components/Sidebar';
 import { StaffAccountsView } from './components/StaffAccountsView';
 import { auth, googleProvider } from './firebase';
 import {
@@ -236,6 +247,54 @@ export default function App() {
     getPushPermissionStatus(),
   );
   const [currentDateKey, setCurrentDateKey] = useState<string>(() => todayISO());
+  const [sidebarSide, setSidebarSide] = useState<SidebarSide>(() => {
+    try {
+      const saved = localStorage.getItem('mm_sidebar_side_v1');
+      return saved === 'right' ? 'right' : 'left';
+    } catch {
+      return 'left';
+    }
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mm_sidebar_collapsed_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleSetSidebarSide = (next: SidebarSide) => {
+    setSidebarSide(next);
+    try {
+      localStorage.setItem('mm_sidebar_side_v1', next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleSidebarSide = () => {
+    setSidebarSide((prev) => {
+      const next: SidebarSide = prev === 'left' ? 'right' : 'left';
+      try {
+        localStorage.setItem('mm_sidebar_side_v1', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('mm_sidebar_collapsed_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [cloudHydratedSets, setCloudHydratedSets] = useState<{
     customers: boolean;
     loans: boolean;
@@ -306,6 +365,7 @@ export default function App() {
 
   // Load public company branding (including logo) on mount so Login Dashboard displays it even before sign-in
   useEffect(() => {
+    if (companyInCloud) return;
     let cancelled = false;
     const loadPublicBranding = async () => {
       const branding = await fetchPublicCompanyBranding();
@@ -779,6 +839,105 @@ export default function App() {
     }
   };
 
+  const canTriggerLoanApprovalSms = () =>
+    autoLoanApprovalSmsEnabled &&
+    (hasPermission(authSession, 'send_messages') ||
+      hasPermission(authSession, 'manage_applications') ||
+      hasPermission(authSession, 'manage_customers'));
+
+  const canTriggerRepaymentSms = () =>
+    autoReceiptSmsEnabled &&
+    (hasPermission(authSession, 'send_messages') ||
+      hasPermission(authSession, 'collect_repayments'));
+
+  const triggerLoanApprovedSms = (target: {
+    customerId: string;
+    customerName: string;
+    phone: string;
+    loanTypeName: string;
+    principal: number;
+    totalPayable: number;
+    endDate: string;
+  }) => {
+    if (!canTriggerLoanApprovalSms() || !normalizeTzPhone(target.phone)) return;
+    const approvalBody = `Hongera ${target.customerName}! Ombi lako la mkopo (${target.loanTypeName}) la ${formatTZS(target.principal)} limeidhinishwa na ${company.companyName}. Jumla ya marejesho ni ${formatTZS(target.totalPayable)} hadi ${formatDateSW(target.endDate)}. Simu: ${company.phone}.`;
+    void sendSmsViaApi(
+      {
+        customerId: target.customerId,
+        customerName: target.customerName,
+        recipientPhone: target.phone,
+        messageBody: approvalBody,
+        loanAmount: target.principal,
+      },
+      'loan_approved',
+    )
+      .then((smsRes) => {
+        setSyncNotice(
+          `Mkopo umeidhinishwa na SMS ya NextSMS imetumwa kwa ${target.customerName} (${formatTZS(target.principal)} · Ref: ${smsRes.gatewayReference}).`,
+        );
+        return handleLogMessage({
+          customerId: target.customerId,
+          channel: 'sms',
+          recipientPhone: smsRes.recipientPhone || target.phone,
+          messageBody: `[Ref: ${smsRes.gatewayReference}] ${approvalBody}`.slice(0, 1000),
+          amountPaidSnapshot: 0,
+          amountOwedSnapshot: target.totalPayable,
+        });
+      })
+      .catch((err) => {
+        console.warn('[AutoLoanApprovalSMS]', err);
+        const detail = err instanceof Error ? err.message : 'Hitilafu ya mtandao.';
+        setSyncNotice(`Mkopo umehifadhiwa, lakini SMS ya NextSMS haikutumwa: ${detail}`);
+      });
+  };
+
+  const triggerRepaymentReceiptSms = (target: {
+    customerId: string;
+    customerName: string;
+    phone: string;
+    loanPrincipal: number;
+    repaymentAmount: number;
+    paidSoFar: number;
+    balanceAfter: number;
+    receiptNumber: string;
+    channelLabel?: string;
+  }) => {
+    if (!canTriggerRepaymentSms() || !normalizeTzPhone(target.phone)) return;
+    const channelPhrase = target.channelLabel ? ` kupitia ${target.channelLabel}` : '';
+    const receiptBody = `Asante ${target.customerName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(target.repaymentAmount)}${channelPhrase} (Risiti #${target.receiptNumber}). Jumla uliyolipa: ${formatTZS(target.paidSoFar)}, Salio lililobaki: ${formatTZS(target.balanceAfter)}.`;
+    void sendSmsViaApi(
+      {
+        customerId: target.customerId,
+        customerName: target.customerName,
+        recipientPhone: target.phone,
+        messageBody: receiptBody,
+        loanAmount: target.loanPrincipal,
+        repaymentAmount: target.repaymentAmount,
+        remainingBalance: target.balanceAfter,
+        receiptNumber: target.receiptNumber,
+      },
+      'receipt',
+    )
+      .then((smsRes) => {
+        setSyncNotice(
+          `Rejesho limehifadhiwa na risiti ya NextSMS imetumwa kwa ${target.customerName} (${formatTZS(target.repaymentAmount)} · Ref: ${smsRes.gatewayReference}).`,
+        );
+        return handleLogMessage({
+          customerId: target.customerId,
+          channel: 'sms',
+          recipientPhone: smsRes.recipientPhone || target.phone,
+          messageBody: `[Ref: ${smsRes.gatewayReference}] ${receiptBody}`.slice(0, 1000),
+          amountPaidSnapshot: target.paidSoFar,
+          amountOwedSnapshot: target.balanceAfter,
+        });
+      })
+      .catch((err) => {
+        console.warn('[AutoReceiptSMS]', err);
+        const detail = err instanceof Error ? err.message : 'Hitilafu ya mtandao.';
+        setSyncNotice(`Rejesho limehifadhiwa, lakini SMS ya risiti haikutumwa: ${detail}`);
+      });
+  };
+
   // CRUD Handlers
   const handleCreateCustomerAndLoan = async (
     customerData: Omit<Customer, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
@@ -835,6 +994,17 @@ export default function App() {
         `Mteja "${newCustomer.fullName}" amehifadhiwa kwenye kifaa (Bofya "Hifadhi Wingu" kuunganisha Firestore).`,
       );
     }
+    if (newLoan) {
+      triggerLoanApprovedSms({
+        customerId: newCustomer.id,
+        customerName: newCustomer.fullName,
+        phone: newCustomer.phone,
+        loanTypeName: newLoan.loanTypeName,
+        principal: newLoan.principal,
+        totalPayable: newLoan.totalDue,
+        endDate: newLoan.endDate,
+      });
+    }
     setPrefillCalc(null);
   };
 
@@ -873,6 +1043,18 @@ export default function App() {
       setSyncNotice('Mkopo mpya umehifadhiwa kwenye Firestore kikamilifu.');
     } else {
       setLoans((prev) => [newLoan, ...prev]);
+    }
+    const targetCustomer = customers.find((c) => c.id === customerId);
+    if (targetCustomer) {
+      triggerLoanApprovedSms({
+        customerId: targetCustomer.id,
+        customerName: targetCustomer.fullName,
+        phone: targetCustomer.phone,
+        loanTypeName: newLoan.loanTypeName,
+        principal: newLoan.principal,
+        totalPayable: newLoan.totalDue,
+        endDate: newLoan.endDate,
+      });
     }
   };
 
@@ -994,32 +1176,18 @@ export default function App() {
     setRepayModalLoan(null);
     setActiveReceipt(newRepayment);
 
-    if (autoReceiptSmsEnabled && hasPermission(authSession, 'send_messages')) {
-      const targetCustomer = customers.find((c) => c.id === loan.customerId);
-      if (targetCustomer && normalizeTzPhone(targetCustomer.phone)) {
-        const paidSoFar = getLoanPaidTotal(updatedLoan);
-        const receiptBody = `Asante ${targetCustomer.fullName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(amount)} (Risiti #${receiptNum}). Jumla uliyolipa: ${formatTZS(paidSoFar)}, Salio lililobaki: ${formatTZS(balanceAfter)}.`;
-        void sendSmsViaApi(
-          {
-            customerId: targetCustomer.id,
-            customerName: targetCustomer.fullName,
-            recipientPhone: targetCustomer.phone,
-            messageBody: receiptBody,
-          },
-          'receipt',
-        )
-          .then((smsRes) =>
-            handleLogMessage({
-              customerId: targetCustomer.id,
-              channel: 'sms',
-              recipientPhone: smsRes.recipientPhone || targetCustomer.phone,
-              messageBody: `[Ref: ${smsRes.gatewayReference}] ${receiptBody}`.slice(0, 1000),
-              amountPaidSnapshot: paidSoFar,
-              amountOwedSnapshot: balanceAfter,
-            }),
-          )
-          .catch((err) => console.warn('[AutoReceiptSMS]', err));
-      }
+    const targetCustomer = customers.find((c) => c.id === loan.customerId);
+    if (targetCustomer) {
+      triggerRepaymentReceiptSms({
+        customerId: targetCustomer.id,
+        customerName: targetCustomer.fullName,
+        phone: targetCustomer.phone,
+        loanPrincipal: loan.principal,
+        repaymentAmount: amount,
+        paidSoFar: getLoanPaidTotal(updatedLoan),
+        balanceAfter,
+        receiptNumber: receiptNum,
+      });
     }
   };
 
@@ -1168,34 +1336,17 @@ export default function App() {
       `Makato ya ${formatTZS(params.amount)} (${getBankDisplayLabel(params.bankCode)}) yamekamilika kwa ${params.customer.fullName}.`,
     );
 
-    if (
-      autoReceiptSmsEnabled &&
-      hasPermission(authSession, 'send_messages') &&
-      normalizeTzPhone(params.customer.phone)
-    ) {
-      const paidSoFar = getLoanPaidTotal(updatedLoan);
-      const receiptBody = `Asante ${params.customer.fullName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(params.amount)} kupitia makato ya benki (Risiti #${receiptNum}). Salio lililobaki: ${formatTZS(balanceAfter)}.`;
-      void sendSmsViaApi(
-        {
-          customerId: params.customer.id,
-          customerName: params.customer.fullName,
-          recipientPhone: params.customer.phone,
-          messageBody: receiptBody,
-        },
-        'receipt',
-      )
-        .then((smsRes) =>
-          handleLogMessage({
-            customerId: params.customer.id,
-            channel: 'sms',
-            recipientPhone: smsRes.recipientPhone || params.customer.phone,
-            messageBody: `[Ref: ${smsRes.gatewayReference}] ${receiptBody}`.slice(0, 1000),
-            amountPaidSnapshot: paidSoFar,
-            amountOwedSnapshot: balanceAfter,
-          }),
-        )
-        .catch((err) => console.warn('[AutoBankReceiptSMS]', err));
-    }
+    triggerRepaymentReceiptSms({
+      customerId: params.customer.id,
+      customerName: params.customer.fullName,
+      phone: params.customer.phone,
+      loanPrincipal: params.loan.principal,
+      repaymentAmount: params.amount,
+      paidSoFar: getLoanPaidTotal(updatedLoan),
+      balanceAfter,
+      receiptNumber: receiptNum,
+      channelLabel: 'makato ya benki',
+    });
   };
 
   const handleExecuteBatchBankDebit = async (
@@ -1290,6 +1441,66 @@ export default function App() {
     setSyncNotice(
       `Makato ya pamoja (${items.length}) yenye jumla ya ${formatTZS(totalDeducted)} yamekamilika na risiti zimetolewa.`,
     );
+
+    if (canTriggerRepaymentSms()) {
+      const smsTargets = items
+        .map((item, idx) => {
+          const rep = newRepayments[idx];
+          const uLoan = updatedLoansMap.get(rep.loanId)!;
+          if (!normalizeTzPhone(item.customer.phone)) return null;
+          const paidSoFar = getLoanPaidTotal(uLoan);
+          const messageBody = `Asante ${item.customer.fullName}! ${company.companyName} tumepokea rejesho lako la ${formatTZS(item.amount)} kupitia makato ya benki (Risiti #${rep.receiptNumber}). Jumla uliyolipa: ${formatTZS(paidSoFar)}, Salio lililobaki: ${formatTZS(rep.balanceAfter)}.`;
+          return {
+            payload: {
+              customerId: item.customer.id,
+              customerName: item.customer.fullName,
+              recipientPhone: item.customer.phone,
+              messageBody,
+              loanAmount: item.loan.principal,
+              repaymentAmount: item.amount,
+              remainingBalance: rep.balanceAfter,
+              receiptNumber: rep.receiptNumber,
+            },
+            paidSoFar,
+            balanceAfter: rep.balanceAfter,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+      if (smsTargets.length > 0) {
+        void sendBulkSmsViaApi(
+          smsTargets.map((t) => t.payload),
+          'receipt',
+        )
+          .then(async (bulkRes) => {
+            for (let i = 0; i < bulkRes.results.length; i++) {
+              const r = bulkRes.results[i];
+              const meta = smsTargets[i];
+              if (r?.success && meta) {
+                await handleLogMessage({
+                  customerId: meta.payload.customerId,
+                  channel: 'sms',
+                  recipientPhone: r.recipientPhone || meta.payload.recipientPhone,
+                  messageBody: `[Ref: ${r.gatewayReference}] ${meta.payload.messageBody}`.slice(
+                    0,
+                    1000,
+                  ),
+                  amountPaidSnapshot: meta.paidSoFar,
+                  amountOwedSnapshot: meta.balanceAfter,
+                });
+              }
+            }
+            setSyncNotice(
+              `Makato ya pamoja (${items.length}) yamekamilika · NextSMS: ${bulkRes.totalSent} zimetumwa${bulkRes.totalFailed > 0 ? `, ${bulkRes.totalFailed} zimeshindwa` : ''}.`,
+            );
+          })
+          .catch((err) => {
+            console.warn('[AutoBatchReceiptSMS]', err);
+            const detail = err instanceof Error ? err.message : 'Hitilafu ya mtandao.';
+            setSyncNotice(`Makato yamekamilika, lakini SMS za risiti hazikutumwa: ${detail}`);
+          });
+      }
+    }
   };
 
   const handleApplyPenalty = async (
@@ -2071,33 +2282,15 @@ export default function App() {
       ),
     );
 
-    if (
-      autoLoanApprovalSmsEnabled &&
-      hasPermission(authSession, 'send_messages') &&
-      normalizeTzPhone(application.phone)
-    ) {
-      const approvalBody = `Hongera ${application.fullName}! Ombi lako la mkopo (${application.loanTypeName}) la ${formatTZS(calc.principal)} limeidhinishwa na ${company.companyName}. Jumla ya marejesho ni ${formatTZS(calc.totalPayable)} hadi ${formatDateSW(calc.endDate)}. Simu: ${company.phone}.`;
-      void sendSmsViaApi(
-        {
-          customerId,
-          customerName: application.fullName,
-          recipientPhone: application.phone,
-          messageBody: approvalBody,
-        },
-        'loan_approved',
-      )
-        .then((smsRes) =>
-          handleLogMessage({
-            customerId,
-            channel: 'sms',
-            recipientPhone: smsRes.recipientPhone || application.phone,
-            messageBody: `[Ref: ${smsRes.gatewayReference}] ${approvalBody}`.slice(0, 1000),
-            amountPaidSnapshot: 0,
-            amountOwedSnapshot: calc.totalPayable,
-          }),
-        )
-        .catch((err) => console.warn('[AutoLoanApprovalSMS]', err));
-    }
+    triggerLoanApprovedSms({
+      customerId,
+      customerName: application.fullName,
+      phone: application.phone,
+      loanTypeName: application.loanTypeName,
+      principal: calc.principal,
+      totalPayable: calc.totalPayable,
+      endDate: calc.endDate,
+    });
   };
 
   const handleRejectApplication = async (
@@ -2352,7 +2545,11 @@ export default function App() {
   const canAccessActiveTab = hasTabAccess(authSession, activeTab);
 
   return (
-    <div className="relative min-h-screen flex bg-slate-100 text-slate-900">
+    <div
+      className={`relative min-h-screen flex bg-slate-100 text-slate-900 ${
+        sidebarSide === 'right' ? 'lg:flex-row-reverse' : 'lg:flex-row'
+      }`}
+    >
       <CompanyLogoWatermark
         logoDataUrl={company.logoDataUrl}
         companyName={company.companyName}
@@ -2373,20 +2570,77 @@ export default function App() {
         onLock={handleLock}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        side={sidebarSide}
+        collapsed={sidebarCollapsed}
+        onToggleSide={handleToggleSidebarSide}
+        onSetSide={handleSetSidebarSide}
+        onToggleCollapsed={handleToggleSidebarCollapsed}
       />
 
       <div className="relative z-10 flex-1 flex flex-col min-w-0">
         {/* Top Workspace Header */}
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="bg-white border-b border-slate-200 px-3 sm:px-8 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            {sidebarSide === 'left' && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 text-slate-700 hover:text-slate-900 active:bg-slate-100 rounded-lg border border-slate-300 bg-white shrink-0 touch-manipulation"
+                aria-label="Fungua menyu kushoto"
+                title="Fungua menyu (kushoto)"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg border border-slate-200"
-              aria-label="Fungua menyu"
+              onClick={handleToggleSidebarSide}
+              title={
+                sidebarSide === 'left'
+                  ? 'Hamisha menu bar kulia'
+                  : 'Hamisha menu bar kushoto'
+              }
+              aria-label={
+                sidebarSide === 'left'
+                  ? 'Hamisha menu bar kulia'
+                  : 'Hamisha menu bar kushoto'
+              }
+              className="lg:hidden p-2 text-emerald-700 hover:bg-emerald-50 active:bg-emerald-100 rounded-lg border border-emerald-200 bg-emerald-50/70 shrink-0 touch-manipulation"
             >
-              <Menu className="w-5 h-5" />
+              <ArrowLeftRight className="w-4 h-4" />
             </button>
+            <div className="hidden lg:inline-flex items-center gap-1 p-1 rounded-lg border border-slate-200 bg-slate-50 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleSidebarCollapsed}
+                title={sidebarCollapsed ? 'Panua menu bar' : 'Kunja menu bar'}
+                aria-label={sidebarCollapsed ? 'Panua menu bar' : 'Kunja menu bar'}
+                className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-white rounded-md transition-colors"
+              >
+                {sidebarSide === 'right' ? (
+                  <PanelRight className="w-4 h-4" />
+                ) : (
+                  <PanelLeft className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSidebarSide}
+                title={
+                  sidebarSide === 'left'
+                    ? 'Hamisha menu bar kulia'
+                    : 'Hamisha menu bar kushoto'
+                }
+                aria-label={
+                  sidebarSide === 'left'
+                    ? 'Hamisha menu bar kulia'
+                    : 'Hamisha menu bar kushoto'
+                }
+                className="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-white rounded-md transition-colors"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </button>
+            </div>
             <div className="w-12 h-12 rounded-full bg-white border border-slate-200 ring-1 ring-amber-400/60 p-0.5 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
               <CompanyLogoImage
                 logoDataUrl={company.logoDataUrl}
@@ -2480,6 +2734,18 @@ export default function App() {
               <LogOut className="w-3.5 h-3.5" />
               <span>Ondoka</span>
             </button>
+
+            {sidebarSide === 'right' && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 text-slate-700 hover:text-slate-900 active:bg-slate-100 rounded-lg border border-slate-300 bg-white shrink-0 touch-manipulation"
+                aria-label="Fungua menyu kulia"
+                title="Fungua menyu (kulia)"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
           </div>
         </header>
 
@@ -2787,6 +3053,8 @@ export default function App() {
               {activeTab === 'staff' && authSession?.actorType === 'admin' && (
                 <StaffAccountsView
                   staffAccounts={staffAccounts}
+                  logoDataUrl={company.logoDataUrl}
+                  companyName={company.companyName}
                   onCreateStaff={handleCreateStaff}
                   onUpdateStaffCredentials={handleUpdateStaffCredentials}
                   onUpdateStaffPermissions={handleUpdateStaffPermissions}

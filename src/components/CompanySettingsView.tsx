@@ -18,6 +18,7 @@ import {
   processCompanyLogoFile,
 } from '../utils/companyLogo';
 import { CompanyLogoImage } from './CompanyLogoImage';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import {
   getOfficialApplyUrl,
   OFFICIAL_COMPANY_EMAIL,
@@ -259,10 +260,15 @@ export const CompanySettingsView: React.FC<CompanySettingsViewProps> = ({
 
       <form
         onSubmit={handleSubmit}
-        className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+        className="relative overflow-hidden bg-white border border-slate-200 rounded-xl p-6 space-y-5"
       >
+        <CompanyLogoWatermark
+          logoDataUrl={form.logoDataUrl}
+          companyName={form.companyName}
+          variant="card"
+        />
         {/* Company Logo Uploader */}
-        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+        <div className="relative z-10 p-4 bg-slate-50/90 border border-slate-200 rounded-xl space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <div className="w-20 h-20 rounded-full bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-0.5 shrink-0 shadow-sm">

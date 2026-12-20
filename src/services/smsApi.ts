@@ -89,6 +89,10 @@ export interface SendSmsPayload {
   recipientPhone: string;
   messageBody: string;
   senderId?: string;
+  loanAmount?: number;
+  repaymentAmount?: number;
+  remainingBalance?: number;
+  receiptNumber?: string;
 }
 
 export interface SendSmsResult {

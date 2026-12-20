@@ -55,6 +55,19 @@ export function preloadDefaultCompanyLogoDataUrl(): Promise<string | null> {
     return defaultLogoLoadPromise;
   }
   defaultLogoLoadPromise = new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (value: string | null, resetPromise = false) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (resetPromise) {
+        defaultLogoLoadPromise = null;
+      }
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => {
+      finish(null, true);
+    }, 4000);
     const img = new Image();
     img.onload = () => {
       try {
@@ -69,7 +82,7 @@ export function preloadDefaultCompanyLogoDataUrl(): Promise<string | null> {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(null);
+          finish(null, true);
           return;
         }
         ctx.fillStyle = '#ffffff';
@@ -80,17 +93,16 @@ export function preloadDefaultCompanyLogoDataUrl(): Promise<string | null> {
         const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
         if (isSafeCompanyLogoDataUrl(dataUrl)) {
           cachedDefaultLogoDataUrl = dataUrl;
-          resolve(dataUrl);
+          finish(dataUrl);
           return;
         }
-        resolve(null);
+        finish(null, true);
       } catch {
-        resolve(null);
+        finish(null, true);
       }
     };
     img.onerror = () => {
-      defaultLogoLoadPromise = null;
-      resolve(null);
+      finish(null, true);
     };
     img.src = DEFAULT_COMPANY_LOGO_PATH;
   });

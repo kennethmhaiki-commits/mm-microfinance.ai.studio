@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Download, Printer, X } from 'lucide-react';
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import { CompanyLogoImage } from './CompanyLogoImage';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { OfficeStamp } from './OfficeStamp';
 import {
   formatDateSW,
@@ -63,6 +64,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
       loans,
       repayments,
       company,
+    }).catch((err) => {
+      console.error('[Statement PDF Download]', err);
     });
   };
 
@@ -113,8 +116,13 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
         </div>
 
         {/* Scrollable Statement Body */}
-        <div className="p-6 space-y-6 overflow-y-auto print-only-area" id="printable-statement">
-          <div className="pb-3 border-b-2 border-slate-900 flex flex-wrap items-center justify-between gap-4">
+        <div className="relative p-6 space-y-6 overflow-y-auto print-only-area" id="printable-statement">
+          <CompanyLogoWatermark
+            logoDataUrl={company.logoDataUrl}
+            companyName={company.companyName}
+            variant="card"
+          />
+          <div className="relative z-10 pb-3 border-b-2 border-slate-900 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-14 h-14 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
                 <CompanyLogoImage

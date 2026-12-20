@@ -17,6 +17,7 @@ import {
 import { CompanySettings, Customer, Loan, Repayment } from '../types';
 import { downloadReceiptPdf } from '../services/pdfStatement';
 import { CompanyLogoImage } from './CompanyLogoImage';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildReceiptHtml,
@@ -97,7 +98,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   const handleDownloadPdf = () => {
-    void downloadReceiptPdf({ repayment, loan, customer, company });
+    void downloadReceiptPdf({ repayment, loan, customer, company }).catch((err) => {
+      console.error('[Receipt PDF Download]', err);
+    });
   };
 
   const handleCopyShareText = async () => {
@@ -159,8 +162,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           </div>
         )}
 
-        <div className="p-6 print-only-area" id="printable-receipt">
-          <div className="text-center pb-4 border-b border-slate-200 space-y-1">
+        <div className="relative p-6 print-only-area overflow-hidden" id="printable-receipt">
+          <CompanyLogoWatermark
+            logoDataUrl={company.logoDataUrl}
+            companyName={company.companyName}
+            variant="card"
+          />
+          <div className="relative z-10 text-center pb-4 border-b border-slate-200 space-y-1">
             <div className="flex justify-center mb-2">
               <div className="w-20 h-20 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center overflow-hidden shadow-sm">
                 <CompanyLogoImage

@@ -829,6 +829,35 @@ function requireAuthAndPermission(
   return check.session;
 }
 
+function requireAuthAndAnyPermission(
+  req: Request,
+  res: Response,
+  allowedPermissions: StaffPermissionKey[],
+): SessionPayload | null {
+  const check = verifyBearerToken(req);
+  if (!check.valid) {
+    res.status(check.status).json({
+      ok: false,
+      success: false,
+      locked: Boolean(check.locked),
+      error: check.error,
+    });
+    return null;
+  }
+  if (
+    check.session.actorType !== 'admin' &&
+    !allowedPermissions.some((perm) => check.session.permissions.includes(perm))
+  ) {
+    res.status(403).json({
+      ok: false,
+      success: false,
+      error: 'Huna idhini (ngazi hii haijawezeshwa) kutekeleza kitendo hiki.',
+    });
+    return null;
+  }
+  return check.session;
+}
+
 async function startServer() {
   await hydrateStaffRecordsFromSql();
   const app = express();
@@ -1672,6 +1701,20 @@ async function startServer() {
     const meta = SMS_PROVIDERS[provider];
 
     let resolvedUrl = validCustomUrl;
+    if (provider === 'nextsms' && resolvedUrl) {
+      try {
+        const parsed = new URL(resolvedUrl);
+        if (
+          (parsed.hostname === 'messaging-service.co.tz' ||
+            parsed.hostname === 'www.messaging-service.co.tz') &&
+          (parsed.pathname === '' || parsed.pathname === '/')
+        ) {
+          resolvedUrl = meta.defaultEndpoint;
+        }
+      } catch {
+        // Keep existing resolvedUrl; validation below catches invalid URLs
+      }
+    }
     if (!resolvedUrl && provider !== 'custom') {
       if (provider === 'nextsms') {
         resolvedUrl = meta.defaultEndpoint;
@@ -1899,6 +1942,10 @@ async function startServer() {
     senderIdOverride?: string;
     triggerType?: SmsTriggerType;
     requireLive?: boolean;
+    loanAmount?: number;
+    repaymentAmount?: number;
+    remainingBalance?: number;
+    receiptNumber?: string;
   }
 
   interface SmsSendItemResult {
@@ -1925,6 +1972,16 @@ async function startServer() {
     error?: string;
   }
 
+  function sanitizeSmsAmount(raw: unknown): number | undefined {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) return undefined;
+    return Math.round(num);
+  }
+
+  function formatSmsTzs(amount: number): string {
+    return `Tsh ${Math.round(amount).toLocaleString('en-US')}`;
+  }
+
   async function processSingleSms(input: SmsSendItemInput): Promise<SmsSendItemResult> {
     const startedAt = Date.now();
     const cfg = getSmsGatewayConfig();
@@ -1932,8 +1989,26 @@ async function startServer() {
     const sentAt = new Date().toISOString();
     const phone = normalizeSmsPhone(input.recipientPhone);
     const carrier = phone ? detectTzCarrier(phone) : '-';
-    const bodyText = (input.messageBody || '').trim().slice(0, 1000);
     const triggerType: SmsTriggerType = input.triggerType || 'manual';
+    const cleanLoanAmount = sanitizeSmsAmount(input.loanAmount);
+    const cleanRepaymentAmount = sanitizeSmsAmount(input.repaymentAmount);
+    const cleanRemainingBalance = sanitizeSmsAmount(input.remainingBalance);
+    const cleanReceipt =
+      typeof input.receiptNumber === 'string' ? input.receiptNumber.trim().slice(0, 40) : '';
+    let bodyText = (input.messageBody || '').trim().slice(0, 1000);
+    if (!bodyText && triggerType === 'loan_approved' && cleanLoanAmount !== undefined) {
+      bodyText = `Hongera ${input.customerName || 'Mteja'}! Mkopo wako wa ${formatSmsTzs(cleanLoanAmount)} umeidhinishwa.`;
+    } else if (!bodyText && triggerType === 'receipt') {
+      const paidVal = cleanRepaymentAmount ?? cleanLoanAmount;
+      if (paidVal !== undefined) {
+        const receiptTag = cleanReceipt ? ` (Risiti #${cleanReceipt})` : '';
+        const balTag =
+          cleanRemainingBalance !== undefined
+            ? ` Salio lililobaki: ${formatSmsTzs(cleanRemainingBalance)}.`
+            : '';
+        bodyText = `Asante ${input.customerName || 'Mteja'}! Tumepokea rejesho lako la ${formatSmsTzs(paidVal)}${receiptTag}.${balTag}`;
+      }
+    }
 
     if (!phone) {
       return {
@@ -2678,8 +2753,21 @@ async function startServer() {
   });
 
   app.post('/api/sms/send', async (req: Request, res: Response) => {
-    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
     const body = (req.body || {}) as Record<string, unknown>;
+    const triggerType: SmsTriggerType =
+      body.triggerType === 'auto_24h' ||
+      body.triggerType === 'receipt' ||
+      body.triggerType === 'loan_approved'
+        ? body.triggerType
+        : 'manual';
+    const requiredPerms: StaffPermissionKey[] =
+      triggerType === 'loan_approved'
+        ? ['send_messages', 'manage_applications', 'manage_customers']
+        : triggerType === 'receipt'
+          ? ['send_messages', 'collect_repayments']
+          : ['send_messages'];
+    if (!requireAuthAndAnyPermission(req, res, requiredPerms)) return;
+
     const requireLive = body.requireLive === true;
     const cfg = getSmsGatewayConfig();
     if (requireLive && !cfg.liveConfigured) {
@@ -2689,27 +2777,49 @@ async function startServer() {
       });
       return;
     }
-    const triggerType: SmsTriggerType =
-      body.triggerType === 'auto_24h' ||
-      body.triggerType === 'receipt' ||
-      body.triggerType === 'loan_approved'
-        ? body.triggerType
-        : 'manual';
-    if (typeof body.customerId !== 'string' || !body.customerId.trim()) {
+
+    const rawCustomerId =
+      typeof body.customerId === 'string' ? body.customerId.trim().slice(0, 128) : '';
+    const customerId =
+      rawCustomerId ||
+      (triggerType === 'loan_approved' || triggerType === 'receipt' ? 'auto-trigger' : '');
+    if (!customerId) {
       res.status(400).json({ success: false, error: 'Chagua mteja kabla ya kutuma SMS.' });
       return;
     }
 
+    const rawName =
+      typeof body.customerName === 'string' && body.customerName.trim()
+        ? body.customerName
+        : typeof body.borrowerName === 'string'
+          ? body.borrowerName
+          : 'Mteja';
+    const rawPhone =
+      typeof body.recipientPhone === 'string' && body.recipientPhone.trim()
+        ? body.recipientPhone
+        : typeof body.phoneNumber === 'string'
+          ? body.phoneNumber
+          : '';
+
     const result = await processSingleSms({
-      customerId: body.customerId.trim().slice(0, 128),
-      customerName:
-        typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 120) : 'Mteja',
-      recipientPhone: typeof body.recipientPhone === 'string' ? body.recipientPhone : '',
+      customerId,
+      customerName: rawName.trim().slice(0, 120) || 'Mteja',
+      recipientPhone: rawPhone,
       messageBody: typeof body.messageBody === 'string' ? body.messageBody : '',
       senderIdOverride: typeof body.senderId === 'string' ? body.senderId : undefined,
       triggerType,
       requireLive,
+      loanAmount: sanitizeSmsAmount(body.loanAmount),
+      repaymentAmount: sanitizeSmsAmount(body.repaymentAmount),
+      remainingBalance: sanitizeSmsAmount(body.remainingBalance),
+      receiptNumber: typeof body.receiptNumber === 'string' ? body.receiptNumber : undefined,
     });
+
+    if (triggerType === 'loan_approved' || triggerType === 'receipt') {
+      console.info(
+        `[SMS Trigger] provider=${cfg.provider} trigger=${triggerType} borrower="${rawName.trim().slice(0, 60)}" loanAmount=${sanitizeSmsAmount(body.loanAmount) ?? '-'} repaymentAmount=${sanitizeSmsAmount(body.repaymentAmount) ?? '-'} ok=${result.success} ref=${result.gatewayReference || '-'}`,
+      );
+    }
 
     if (!result.success) {
       res.status(400).json(result);
@@ -2719,8 +2829,21 @@ async function startServer() {
   });
 
   app.post('/api/sms/send-bulk', async (req: Request, res: Response) => {
-    if (!requireAuthAndPermission(req, res, 'send_messages')) return;
     const body = (req.body || {}) as { items?: unknown; triggerType?: unknown; senderId?: unknown; requireLive?: unknown };
+    const triggerType: SmsTriggerType =
+      body.triggerType === 'auto_24h' ||
+      body.triggerType === 'receipt' ||
+      body.triggerType === 'loan_approved'
+        ? body.triggerType
+        : 'manual';
+    const requiredPerms: StaffPermissionKey[] =
+      triggerType === 'loan_approved'
+        ? ['send_messages', 'manage_applications', 'manage_customers']
+        : triggerType === 'receipt'
+          ? ['send_messages', 'collect_repayments']
+          : ['send_messages'];
+    if (!requireAuthAndAnyPermission(req, res, requiredPerms)) return;
+
     const requireLive = body.requireLive === true;
     const cfg = getSmsGatewayConfig();
     if (requireLive && !cfg.liveConfigured) {
@@ -2730,12 +2853,6 @@ async function startServer() {
       });
       return;
     }
-    const triggerType: SmsTriggerType =
-      body.triggerType === 'auto_24h' ||
-      body.triggerType === 'receipt' ||
-      body.triggerType === 'loan_approved'
-        ? body.triggerType
-        : 'manual';
     const senderIdOverride = typeof body.senderId === 'string' ? body.senderId : undefined;
     if (!Array.isArray(body.items) || body.items.length === 0) {
       res.status(400).json({ ok: false, error: 'Chagua angalau mteja mmoja kutuma SMS.' });
@@ -2757,6 +2874,10 @@ async function startServer() {
         senderIdOverride,
         triggerType,
         requireLive,
+        loanAmount: sanitizeSmsAmount(item.loanAmount),
+        repaymentAmount: sanitizeSmsAmount(item.repaymentAmount),
+        remainingBalance: sanitizeSmsAmount(item.remainingBalance),
+        receiptNumber: typeof item.receiptNumber === 'string' ? item.receiptNumber : undefined,
       };
     });
 
@@ -2853,6 +2974,15 @@ async function startServer() {
         pointsToFirebaseOrGoogleCloud,
       },
       checkedAt: new Date().toISOString(),
+    });
+  });
+
+  // Explicit 404 JSON handler for unknown /api/* routes (prevents SPA HTML fallthrough)
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({
+      ok: false,
+      success: false,
+      error: 'Njia ya API haijapatikana.',
     });
   });
 

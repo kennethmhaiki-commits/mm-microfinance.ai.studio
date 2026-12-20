@@ -1,4 +1,5 @@
-const PREFS_KEY = 'mm_auto_reminder_prefs_v1';
+const PREFS_KEY_V1 = 'mm_auto_reminder_prefs_v1';
+const PREFS_KEY = 'mm_auto_reminder_prefs_v2';
 const AUTO_SMS_SENT_KEY = 'mm_auto_sms_sent_v1';
 
 export interface AutoReminderPrefs {
@@ -19,11 +20,24 @@ export function loadAutoReminderPrefs(): AutoReminderPrefs {
         autoPushEnabled: parsed.autoPushEnabled !== undefined ? Boolean(parsed.autoPushEnabled) : true,
         autoSmsEnabled: parsed.autoSmsEnabled !== undefined ? Boolean(parsed.autoSmsEnabled) : true,
         autoReceiptSmsEnabled:
-          parsed.autoReceiptSmsEnabled !== undefined ? Boolean(parsed.autoReceiptSmsEnabled) : false,
+          parsed.autoReceiptSmsEnabled !== undefined ? Boolean(parsed.autoReceiptSmsEnabled) : true,
         autoLoanApprovalSmsEnabled:
           parsed.autoLoanApprovalSmsEnabled !== undefined
             ? Boolean(parsed.autoLoanApprovalSmsEnabled)
-            : false,
+            : true,
+      };
+    }
+    const rawV1 = localStorage.getItem(PREFS_KEY_V1);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1) as Partial<AutoReminderPrefs>;
+      return {
+        autoPushEnabled:
+          parsedV1.autoPushEnabled !== undefined ? Boolean(parsedV1.autoPushEnabled) : true,
+        autoSmsEnabled:
+          parsedV1.autoSmsEnabled !== undefined ? Boolean(parsedV1.autoSmsEnabled) : true,
+        // Enable Loan Approval & Loan Repayment NextSMS triggers by default
+        autoReceiptSmsEnabled: true,
+        autoLoanApprovalSmsEnabled: true,
       };
     }
   } catch {
@@ -32,8 +46,8 @@ export function loadAutoReminderPrefs(): AutoReminderPrefs {
   return {
     autoPushEnabled: true,
     autoSmsEnabled: true,
-    autoReceiptSmsEnabled: false,
-    autoLoanApprovalSmsEnabled: false,
+    autoReceiptSmsEnabled: true,
+    autoLoanApprovalSmsEnabled: true,
   };
 }
 

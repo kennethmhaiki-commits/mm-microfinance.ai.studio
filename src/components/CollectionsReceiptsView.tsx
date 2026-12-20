@@ -147,12 +147,13 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
     for (const r of repayments) {
       let key = '';
       let label = '';
+      const dateStr = r.paymentDate || today;
       if (breakdownMode === 'weekly') {
-        const b = getPeriodBounds(r.paymentDate);
+        const b = getPeriodBounds(dateStr);
         key = b.weekStart;
         label = `Wiki: ${formatDateSW(b.weekStart)} – ${formatDateSW(b.weekEnd)}`;
       } else {
-        key = r.paymentDate.slice(0, 7); // YYYY-MM
+        key = dateStr.slice(0, 7); // YYYY-MM
         const [yr, mo] = key.split('-').map(Number);
         const monthNames = [
           'Januari',
@@ -191,7 +192,7 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
     }
 
     return Array.from(map.values()).sort((a, b) => b.key.localeCompare(a.key));
-  }, [repayments, breakdownMode]);
+  }, [repayments, breakdownMode, today]);
 
   const availableReceiptDates = useMemo(() => {
     const map = new Map<string, { date: string; count: number; total: number }>();
@@ -225,10 +226,11 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
       ? repayments.filter((r) => r.paymentDate === selectedDate)
       : selectedPeriodKey
         ? repayments.filter((r) => {
+            const dateStr = r.paymentDate || today;
             if (breakdownMode === 'weekly') {
-              return getPeriodBounds(r.paymentDate).weekStart === selectedPeriodKey;
+              return getPeriodBounds(dateStr).weekStart === selectedPeriodKey;
             }
-            return r.paymentDate.slice(0, 7) === selectedPeriodKey;
+            return dateStr.slice(0, 7) === selectedPeriodKey;
           })
         : periodStats[periodTab].items;
 
@@ -258,7 +260,7 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
         return haystack.includes(q);
       })
       .sort((a, b) => {
-        const dateCmp = b.paymentDate.localeCompare(a.paymentDate);
+        const dateCmp = (b.paymentDate || '').localeCompare(a.paymentDate || '');
         if (dateCmp !== 0) return dateCmp;
         const numA = Number((a.receiptNumber || '').replace(/[^\d]/g, '')) || 0;
         const numB = Number((b.receiptNumber || '').replace(/[^\d]/g, '')) || 0;
@@ -276,6 +278,7 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
     searchTerm,
     customerMap,
     loanMap,
+    today,
   ]);
 
   const filteredTotals = useMemo(() => {

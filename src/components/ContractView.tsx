@@ -10,6 +10,7 @@ import {
 import { CompanySettings, Customer, Loan } from '../types';
 import { downloadLoanContractPdf } from '../services/pdfStatement';
 import { CompanyLogoImage } from './CompanyLogoImage';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { OfficeStamp } from './OfficeStamp';
 import {
   buildSwahiliContractHtml,
@@ -252,6 +253,8 @@ export const ContractView: React.FC<ContractViewProps> = ({
       customer: effectiveCustomer,
       company,
       options: contractOptions,
+    }).catch((err) => {
+      console.error('[Contract PDF Download]', err);
     });
   };
 
@@ -710,10 +713,15 @@ export const ContractView: React.FC<ContractViewProps> = ({
           {/* Printable Legal Contract Document matching Sheria ya Huduma Ndogo za Fedha, 2018 */}
           <article
             id="printable-contract"
-            className="print-only-area bg-white border border-slate-200 rounded-xl p-7 md:p-12 max-w-4xl mx-auto text-slate-800 leading-relaxed text-[13.5px]"
+            className="relative overflow-hidden print-only-area bg-white border border-slate-200 rounded-xl p-7 md:p-12 max-w-4xl mx-auto text-slate-800 leading-relaxed text-[13.5px]"
           >
+            <CompanyLogoWatermark
+              logoDataUrl={company.logoDataUrl}
+              companyName={companyName}
+              variant="card"
+            />
             {/* Running Header */}
-            <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-300 mb-5">
+            <div className="relative z-10 flex items-center justify-between gap-4 pb-3 border-b border-slate-300 mb-5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-12 h-12 rounded-full bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
                   <CompanyLogoImage

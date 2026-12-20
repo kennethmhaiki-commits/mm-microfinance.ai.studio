@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { formatFirestoreErrorForUser } from '../services/dataStore';
 import { StaffAccount, StaffAccountStatus, StaffPermission } from '../types';
+import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import {
   ALL_STAFF_PERMISSIONS,
   PERMISSION_CATALOG,
@@ -29,6 +30,8 @@ import {
 
 interface StaffAccountsViewProps {
   staffAccounts: StaffAccount[];
+  logoDataUrl?: string;
+  companyName?: string;
   onCreateStaff: (input: {
     fullName: string;
     phone: string;
@@ -80,6 +83,8 @@ function generateStaffPassword(): string {
 
 export const StaffAccountsView: React.FC<StaffAccountsViewProps> = ({
   staffAccounts,
+  logoDataUrl,
+  companyName,
   onCreateStaff,
   onUpdateStaffCredentials,
   onUpdateStaffPermissions,
@@ -252,8 +257,13 @@ export const StaffAccountsView: React.FC<StaffAccountsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <div className="relative overflow-hidden bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <CompanyLogoWatermark
+          logoDataUrl={logoDataUrl}
+          companyName={companyName}
+          variant="card"
+        />
+        <div className="relative z-10">
           <h2 className="text-lg font-bold text-slate-900">
             Wafanyakazi, Akaunti za Kuingia &amp; Udhibiti wa Ngazi
           </h2>
@@ -268,7 +278,7 @@ export const StaffAccountsView: React.FC<StaffAccountsViewProps> = ({
             setShowCreateForm((v) => !v);
             setCreateError('');
           }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
+          className="relative z-10 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
         >
           {showCreateForm ? <X className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
           <span>{showCreateForm ? 'Funga Fomu' : 'Ongeza Mfanyakazi Mpya'}</span>

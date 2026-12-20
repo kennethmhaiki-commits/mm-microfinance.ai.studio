@@ -425,6 +425,8 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                 company,
                 filterLabel,
                 searchTerm: searchTerm.trim(),
+              }).catch((err) => {
+                console.error('[All Customers PDF Download]', err);
               });
             }}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -1088,6 +1090,8 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                               loans,
                               repayments,
                               company,
+                            }).catch((err) => {
+                              console.error('[Customer Statement PDF Download]', err);
                             })
                           }
                           title="Pakua Customer Statement (PDF)"
