@@ -33,6 +33,7 @@ import { LoginGate } from './components/LoginGate';
 import { LoanTypesView } from './components/LoanTypesView';
 import { LoansPenaltyView } from './components/LoansPenaltyView';
 import { MessagingView } from './components/MessagingView';
+import { OfficeExpensesView } from './components/OfficeExpensesView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { RepayModal } from './components/RepayModal';
 import { RevenueReportView } from './components/RevenueReportView';
@@ -153,6 +154,7 @@ const TAB_TITLES: Record<ViewTab, string> = {
   collections: 'Marejesho & Risiti',
   revenue_report: 'Ripoti ya Mapato (Kila Mwezi)',
   tra_returns: 'Ripoti & Return za TRA (Kodi)',
+  office_expenses: 'Mishahara, Matumizi & VAT ya Ofisi',
   bank_debit: 'Makato ya Benki & Check Number (API)',
   slides: 'Ripoti za Google Slides',
   google_forms: 'Google Forms (Fomu za Maombi)',
@@ -2938,6 +2940,16 @@ export default function App() {
                   repayments={repayments}
                   loans={loans}
                   company={company}
+                />
+              )}
+
+              {activeTab === 'office_expenses' && (
+                <OfficeExpensesView
+                  repayments={repayments}
+                  loans={loans}
+                  company={company}
+                  staffAccounts={staffAccounts}
+                  onOpenTraReturns={() => setActiveTab('tra_returns')}
                 />
               )}
 

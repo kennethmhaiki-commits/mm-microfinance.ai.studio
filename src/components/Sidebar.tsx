@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AuthSession, ViewTab } from '../types';
@@ -62,6 +63,7 @@ const NAV_ITEMS: { id: ViewTab; label: string; icon: React.ComponentType<{ class
   { id: 'collections', label: 'Marejesho & Risiti', icon: Receipt },
   { id: 'revenue_report', label: 'Ripoti ya Mapato', icon: BarChart3 },
   { id: 'tra_returns', label: 'Ripoti & Return za TRA', icon: FileSpreadsheet },
+  { id: 'office_expenses', label: 'Mishahara & Matumizi', icon: Wallet },
   { id: 'bank_debit', label: 'Makato ya Benki (API)', icon: CreditCard },
   { id: 'slides', label: 'Ripoti za Google Slides', icon: Presentation },
   { id: 'google_forms', label: 'Google Forms', icon: ClipboardList },

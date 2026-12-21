@@ -18,6 +18,7 @@ export type ViewTab =
   | 'collections'
   | 'revenue_report'
   | 'tra_returns'
+  | 'office_expenses'
   | 'bank_debit'
   | 'slides'
   | 'google_forms'

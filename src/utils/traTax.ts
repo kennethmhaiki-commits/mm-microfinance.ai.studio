@@ -33,6 +33,12 @@ export interface TraTaxProfile {
   cpaNumber: string;
 }
 
+export type TraExpenseGroup = 'office' | 'other';
+export type TraPaymentStatus = 'paid' | 'pending';
+export type TraPaymentMethod = 'cash' | 'bank' | 'mobile_money';
+
+export const TRA_STORE_UPDATED_EVENT = 'mm-tra-store-updated';
+
 export interface TraExpenseItem {
   id: string;
   date: string; // YYYY-MM-DD
@@ -41,6 +47,11 @@ export interface TraExpenseItem {
   receiptRef: string;
   amount: number;
   allowable: boolean;
+  group?: TraExpenseGroup;
+  paymentStatus?: TraPaymentStatus;
+  paymentMethod?: TraPaymentMethod;
+  paymentRef?: string;
+  paidDate?: string;
 }
 
 export interface TraPayrollEmployee {
@@ -50,6 +61,25 @@ export interface TraPayrollEmployee {
   tinOrId: string;
   grossSalary: number;
   secondaryEmployment: boolean;
+  roleTitle?: string;
+  allowances?: number;
+  otherDeductions?: number;
+  paymentStatus?: TraPaymentStatus;
+  paymentMethod?: TraPaymentMethod;
+  paymentRef?: string;
+  paidDate?: string;
+}
+
+export interface TraVatPayment {
+  id: string;
+  periodMonth: string; // YYYY-MM
+  date: string; // YYYY-MM-DD
+  description: string;
+  amount: number;
+  controlNumber: string;
+  paymentMethod: TraPaymentMethod;
+  paymentStatus: TraPaymentStatus;
+  notes: string;
 }
 
 export interface TraWhtEntry {
@@ -87,22 +117,39 @@ export interface TraStoreState {
   payroll: TraPayrollEmployee[];
   whtEntries: TraWhtEntry[];
   vatAdjustments: Record<string, TraVatAdjustment>;
+  vatPayments: TraVatPayment[];
   filings: TraFilingRecord[];
 }
 
-export const TRA_EXPENSE_CATEGORIES = [
-  'Mishahara & Posho za Wafanyakazi',
+export const OFFICE_EXPENSE_CATEGORIES = [
   'Kodi ya Pango la Ofisi',
   'Umeme, Maji & Usafi',
   'Mawasiliano, Internet & SMS API',
-  'Usafiri & Ufuatiliaji wa Mikopo',
   'Vifaa vya Ofisi & Uchapishaji',
+  'Ukarabati & Matengenezo',
+  'Bima & Leseni za Biashara',
+];
+
+export const OTHER_EXPENSE_CATEGORIES = [
+  'Usafiri & Ufuatiliaji wa Mikopo',
   'Ada za Benki & Mifumo ya Malipo',
   'Ushauri wa Kisheria & Uhasibu',
-  'Bima & Leseni za Biashara',
-  'Ukarabati & Matengenezo',
+  'Matangazo & Masoko',
+  'Posho & Ustawi wa Wafanyakazi',
   'Gharama Zingine za Uendeshaji',
 ];
+
+export const TRA_EXPENSE_CATEGORIES = [
+  'Mishahara & Posho za Wafanyakazi',
+  ...OFFICE_EXPENSE_CATEGORIES,
+  ...OTHER_EXPENSE_CATEGORIES,
+];
+
+export function classifyExpenseGroup(item: TraExpenseItem): TraExpenseGroup {
+  if (item.group === 'office' || item.group === 'other') return item.group;
+  if (OFFICE_EXPENSE_CATEGORIES.includes(item.category)) return 'office';
+  return 'other';
+}
 
 export const TRA_WHT_CATEGORY_META: Record<
   TraWhtCategory,
@@ -536,6 +583,7 @@ export function getDefaultTraStore(company: CompanySettings): TraStoreState {
     payroll: [],
     whtEntries: [],
     vatAdjustments: {},
+    vatPayments: [],
     filings: [],
   };
 }
@@ -558,6 +606,7 @@ export function loadTraStore(company: CompanySettings): TraStoreState {
         parsed.vatAdjustments && typeof parsed.vatAdjustments === 'object'
           ? parsed.vatAdjustments
           : {},
+      vatPayments: Array.isArray(parsed.vatPayments) ? parsed.vatPayments : [],
       filings: Array.isArray(parsed.filings) ? parsed.filings : [],
     };
   } catch {
@@ -568,6 +617,9 @@ export function loadTraStore(company: CompanySettings): TraStoreState {
 export function saveTraStore(state: TraStoreState): void {
   try {
     localStorage.setItem(TRA_STORAGE_KEY, JSON.stringify(state));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(TRA_STORE_UPDATED_EVENT));
+    }
   } catch {
     // Ignore storage quota errors
   }
@@ -675,6 +727,131 @@ export function downloadTraCsvReport(
   const safeName = (company.companyName || 'MM-MICROFINANCE').replace(/[^a-zA-Z0-9_-]/g, '_');
   a.href = url;
   a.download = `TRA_Return_${safeName}_${comp.period.shortCode}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export interface ExpensesPnlExportSummary {
+  periodLabel: string;
+  start: string;
+  end: string;
+  interestEarned: number;
+  penaltyEarned: number;
+  taxableFeeIncome: number;
+  totalOperatingIncome: number;
+  principalRecovered: number;
+  payrollGross: number;
+  payrollPaye: number;
+  payrollSdl: number;
+  payrollTotalCost: number;
+  payrollPaidOut: number;
+  officeExpensesTotal: number;
+  otherExpensesTotal: number;
+  vatPaymentsTotal: number;
+  totalOutflows: number;
+  netProfit: number;
+  pendingTotal: number;
+  payrollItems: TraPayrollEmployee[];
+  officeItems: TraExpenseItem[];
+  otherItems: TraExpenseItem[];
+  vatPaymentItems: TraVatPayment[];
+  sdlApplicable: boolean;
+}
+
+export function downloadExpensesPnlCsv(
+  company: CompanySettings,
+  summary: ExpensesPnlExportSummary,
+): void {
+  const rows: string[][] = [
+    ['TAARIFA YA MAPATO, MISHAHARA, MATUMIZI YA OFISI & VAT'],
+    ['Kampuni', company.companyName || 'MM-MICROFINANCE'],
+    ['Kipindi', `${summary.periodLabel} (${summary.start} hadi ${summary.end})`],
+    [],
+    ['1. MUHTASARI WA MAPATO & MATUMIZI (P&L)', 'KIASI (TZS)'],
+    ['Mapato ya Riba (Interest Earned)', String(summary.interestEarned)],
+    ['Mapato ya Adhabu (Penalties)', String(summary.penaltyEarned)],
+    ['Ada Zingine za Huduma', String(summary.taxableFeeIncome)],
+    ['JUMLA YA MAPATO YA UENDESHAJI', String(summary.totalOperatingIncome)],
+    ['Rejesho la Mtaji (Cash Flow pekee)', String(summary.principalRecovered)],
+    ['Mishahara Ghafi + SDL', String(summary.payrollTotalCost)],
+    ['Matumizi ya Ofisi', String(summary.officeExpensesTotal)],
+    ['Malipo ya VAT (TRA)', String(summary.vatPaymentsTotal)],
+    ['Matumizi Mengine', String(summary.otherExpensesTotal)],
+    ['JUMLA YA MATUMIZI YOTE', String(summary.totalOutflows)],
+    ['FAIDA / (HASARA) HALISI', String(summary.netProfit)],
+    ['Malipo Yanayosubiri (Pending)', String(summary.pendingTotal)],
+  ];
+
+  if (summary.payrollItems.length > 0) {
+    rows.push([]);
+    rows.push(['2. MISHAHARA YA WAFANYAKAZI']);
+    rows.push(['Mwezi', 'Mfanyakazi', 'Cheo', 'Mshahara Ghafi', 'PAYE', 'SDL 3.5%', 'Mshahara Halisi', 'Hali', 'Njia', 'Rejea']);
+    for (const p of summary.payrollItems) {
+      const paye = calculateMonthlyPaye(p.grossSalary, p.secondaryEmployment);
+      const sdl = summary.sdlApplicable ? Math.round(p.grossSalary * TRA_SDL_RATE) : 0;
+      const net = Math.max(0, p.grossSalary + (p.allowances || 0) - paye - (p.otherDeductions || 0));
+      rows.push([
+        p.periodMonth,
+        p.employeeName,
+        p.roleTitle || '-',
+        String(p.grossSalary),
+        String(paye),
+        String(sdl),
+        String(net),
+        p.paymentStatus === 'paid' ? 'Imelipwa' : 'Haijalipwa',
+        p.paymentMethod ? getPaymentMethodLabel(p.paymentMethod) : '-',
+        p.paymentRef || '-',
+      ]);
+    }
+  }
+
+  const pushExpSection = (title: string, list: TraExpenseItem[]) => {
+    if (list.length === 0) return;
+    rows.push([]);
+    rows.push([title]);
+    rows.push(['Tarehe', 'Aina', 'Maelezo', 'Risiti/EFD', 'Hali', 'Njia', 'Kiasi (TZS)']);
+    for (const e of list) {
+      rows.push([
+        e.date,
+        e.category,
+        e.description,
+        e.receiptRef || '-',
+        e.paymentStatus === 'pending' ? 'Haijalipwa' : 'Imelipwa',
+        e.paymentMethod ? getPaymentMethodLabel(e.paymentMethod) : '-',
+        String(e.amount),
+      ]);
+    }
+  };
+
+  pushExpSection('3. MATUMIZI YA OFISI', summary.officeItems);
+  pushExpSection('4. MATUMIZI MENGINE', summary.otherItems);
+
+  if (summary.vatPaymentItems.length > 0) {
+    rows.push([]);
+    rows.push(['5. MALIPO YA VAT (TRA)']);
+    rows.push(['Mwezi', 'Tarehe', 'Maelezo', 'Control/PRN', 'Hali', 'Njia', 'Kiasi (TZS)']);
+    for (const v of summary.vatPaymentItems) {
+      rows.push([
+        v.periodMonth,
+        v.date,
+        v.description,
+        v.controlNumber || '-',
+        v.paymentStatus === 'pending' ? 'Haijalipwa' : 'Imelipwa',
+        getPaymentMethodLabel(v.paymentMethod),
+        String(v.amount),
+      ]);
+    }
+  }
+
+  const csvBody = '\uFEFF' + rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+  const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeName = (company.companyName || 'MM-MICROFINANCE').replace(/[^a-zA-Z0-9_-]/g, '_');
+  a.href = url;
+  a.download = `Mapato_Matumizi_${safeName}_${summary.start}_${summary.end}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
