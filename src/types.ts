@@ -17,6 +17,7 @@ export type ViewTab =
   | 'schedule'
   | 'collections'
   | 'revenue_report'
+  | 'tra_returns'
   | 'bank_debit'
   | 'slides'
   | 'google_forms'

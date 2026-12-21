@@ -39,6 +39,7 @@ import { RevenueReportView } from './components/RevenueReportView';
 import { ScheduleView } from './components/ScheduleView';
 import { Sidebar, SidebarSide } from './components/Sidebar';
 import { StaffAccountsView } from './components/StaffAccountsView';
+import { TraReturnsView } from './components/TraReturnsView';
 import { auth, googleProvider } from './firebase';
 import {
   fetchCurrentSession,
@@ -151,6 +152,7 @@ const TAB_TITLES: Record<ViewTab, string> = {
   schedule: 'Ratiba ya Marejesho (Wiki / Mwezi)',
   collections: 'Marejesho & Risiti',
   revenue_report: 'Ripoti ya Mapato (Kila Mwezi)',
+  tra_returns: 'Ripoti & Return za TRA (Kodi)',
   bank_debit: 'Makato ya Benki & Check Number (API)',
   slides: 'Ripoti za Google Slides',
   google_forms: 'Google Forms (Fomu za Maombi)',
@@ -2928,6 +2930,14 @@ export default function App() {
                   customers={customers}
                   company={company}
                   onOpenCollections={() => setActiveTab('collections')}
+                />
+              )}
+
+              {activeTab === 'tra_returns' && (
+                <TraReturnsView
+                  repayments={repayments}
+                  loans={loans}
+                  company={company}
                 />
               )}
 
