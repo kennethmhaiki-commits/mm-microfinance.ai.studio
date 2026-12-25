@@ -15,6 +15,7 @@ import {
 import { ApplicationsView } from './components/ApplicationsView';
 import { BankDirectDebitView } from './components/BankDirectDebitView';
 import { CalculatorView } from './components/CalculatorView';
+import { CapitalManagementView } from './components/CapitalManagementView';
 import { CollectionsReceiptsView } from './components/CollectionsReceiptsView';
 import { CompanyLogoImage } from './components/CompanyLogoImage';
 import { CompanyLogoWatermark } from './components/CompanyLogoWatermark';
@@ -32,6 +33,7 @@ import { GoogleSlidesView } from './components/GoogleSlidesView';
 import { LoginGate } from './components/LoginGate';
 import { LoanTypesView } from './components/LoanTypesView';
 import { LoansPenaltyView } from './components/LoansPenaltyView';
+import { AccountingSheetsView } from './components/AccountingSheetsView';
 import { MessagingView } from './components/MessagingView';
 import { OfficeExpensesView } from './components/OfficeExpensesView';
 import { ReceiptModal } from './components/ReceiptModal';
@@ -49,6 +51,7 @@ import {
   saveCompanyBrandingToServer,
   setAuthBearerToken,
   syncStaffDirectoryToServer,
+  verifyAdminPasswordOnServer,
 } from './services/authApi';
 import { getBankDisplayLabel } from './services/bankDebitApi';
 import {
@@ -145,6 +148,20 @@ import {
   hasTabAccess,
 } from './utils/permissions';
 
+import {
+  CAPITAL_STORE_UPDATED_EVENT,
+  CapitalStoreState,
+  checkLoanCapitalEligibility,
+  computeCapitalSummary,
+  loadCapitalStore,
+  saveCapitalStore,
+} from './utils/capital';
+import {
+  loadTraStore,
+  TRA_STORE_UPDATED_EVENT,
+  TraStoreState,
+} from './utils/traTax';
+
 const TAB_TITLES: Record<ViewTab, string> = {
   dashboard: 'Dashibodi Kuu',
   applications: 'Wateja wa Mtandaoni (Online)',
@@ -155,6 +172,8 @@ const TAB_TITLES: Record<ViewTab, string> = {
   revenue_report: 'Ripoti ya Mapato (Kila Mwezi)',
   tra_returns: 'Ripoti & Return za TRA (Kodi)',
   office_expenses: 'Mishahara, Matumizi & VAT ya Ofisi',
+  accounting_sheets: 'Sheet za Mahesabu ya Kihasibu',
+  capital: 'Mtaji wa Mikopo & Udhibiti',
   bank_debit: 'Makato ya Benki & Check Number (API)',
   slides: 'Ripoti za Google Slides',
   google_forms: 'Google Forms (Fomu za Maombi)',
@@ -212,6 +231,41 @@ export default function App() {
     initialLocal.staffAccounts || [],
   );
   const [tasks, setTasks] = useState<DailyTask[]>(initialLocal.tasks || []);
+  const [capitalStore, setCapitalStore] = useState<CapitalStoreState>(() => loadCapitalStore());
+  const [traStore, setTraStore] = useState<TraStoreState>(() => loadTraStore(initialLocal.company));
+
+  useEffect(() => {
+    const syncCap = () => setCapitalStore(loadCapitalStore());
+    const syncTra = () => setTraStore(loadTraStore(company));
+    const syncBoth = () => {
+      syncCap();
+      syncTra();
+    };
+    window.addEventListener(CAPITAL_STORE_UPDATED_EVENT, syncCap);
+    window.addEventListener(TRA_STORE_UPDATED_EVENT, syncTra);
+    window.addEventListener('storage', syncBoth);
+    return () => {
+      window.removeEventListener(CAPITAL_STORE_UPDATED_EVENT, syncCap);
+      window.removeEventListener(TRA_STORE_UPDATED_EVENT, syncTra);
+      window.removeEventListener('storage', syncBoth);
+    };
+  }, [company]);
+
+  const handleSaveCapitalStore = useCallback((next: CapitalStoreState) => {
+    setCapitalStore(next);
+    saveCapitalStore(next);
+  }, []);
+
+  const capitalSummary = useMemo(
+    () =>
+      computeCapitalSummary({
+        capitalStore,
+        loans,
+        repayments,
+        traStore,
+      }),
+    [capitalStore, loans, repayments, traStore],
+  );
 
   const [activeTab, setActiveTab] = useState<ViewTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -449,8 +503,10 @@ export default function App() {
       return;
     }
 
+    let didUpgradeCompany = false;
+    let didSeedLoanTypes = false;
     const unsub = subscribeUserCollections(cloudUser, {
-      onCompany: (items) => {
+      onCompany: (items, meta) => {
         if (items.length > 0) {
           const item = items[0];
           const needsLocationUpgrade =
@@ -469,19 +525,23 @@ export default function App() {
           setCompany(upgraded);
           saveCompanyLocalCache(upgraded);
           setCompanyInCloud(true);
-          if (needsLocationUpgrade || needsEmailUpgrade) {
+          if ((needsLocationUpgrade || needsEmailUpgrade) && !meta?.fromCache && !didUpgradeCompany) {
+            didUpgradeCompany = true;
             void firestoreSaveCompany(cloudUser.uid, upgraded, true).catch(() => {});
           }
         } else {
           setCompanyInCloud(false);
         }
       },
-      onLoanTypes: (items) => {
+      onLoanTypes: (items, meta) => {
         if (items.length > 0) {
+          didSeedLoanTypes = true;
           setLoanTypes(items);
         } else {
           const seeded = defaultLoanTypes(cloudUser.uid);
           setLoanTypes(seeded);
+          if (meta?.fromCache || didSeedLoanTypes) return;
+          didSeedLoanTypes = true;
           void Promise.all(
             seeded.map((lt) => firestoreSaveLoanType(cloudUser.uid, lt, true)),
           ).catch((err) => console.warn('[Firestore Seed LoanTypes]', err));
@@ -959,6 +1019,13 @@ export default function App() {
       | 'updatedAt'
     > | null,
   ) => {
+    if (loanData) {
+      const eligibility = checkLoanCapitalEligibility(capitalSummary, loanData.principal);
+      if (!eligibility.allowed) {
+        setSyncNotice(eligibility.message);
+        throw new Error(eligibility.message);
+      }
+    }
     const uid = isCloudReady && cloudUser ? cloudUser.uid : 'local';
     const newCustomer: Customer = {
       ...customerData,
@@ -1028,6 +1095,11 @@ export default function App() {
       | 'updatedAt'
     >,
   ) => {
+    const eligibility = checkLoanCapitalEligibility(capitalSummary, loanData.principal);
+    if (!eligibility.allowed) {
+      setSyncNotice(eligibility.message);
+      throw new Error(eligibility.message);
+    }
     const uid = isCloudReady && cloudUser ? cloudUser.uid : 'local';
     const newLoan: Loan = {
       ...loanData,
@@ -1072,7 +1144,14 @@ export default function App() {
     }
   };
 
-  const handleDeleteCustomer = async (customerId: string) => {
+  const handleDeleteCustomer = async (customerId: string, adminPassword: string) => {
+    if (!hasPermission(authSession, 'edit_delete_customers')) {
+      throw new Error('Huna ruhusa ya kufuta wateja.');
+    }
+    if (!adminPassword || !adminPassword.trim()) {
+      throw new Error('Tafadhali weka nenosiri (password) la Msimamizi Mkuu (Admin) ili kufuta mteja.');
+    }
+    await verifyAdminPasswordOnServer(adminPassword, 'delete_customer');
     const loanIds = loans.filter((l) => l.customerId === customerId).map((l) => l.id);
     const repaymentIds = repayments
       .filter((r) => r.customerId === customerId)
@@ -1195,10 +1274,14 @@ export default function App() {
     }
   };
 
-  const handleDeleteRepayment = async (repayment: Repayment) => {
+  const handleDeleteRepayment = async (repayment: Repayment, adminPassword: string) => {
     if (!hasPermission(authSession, 'collect_repayments')) {
       throw new Error('Huna ruhusa ya kufuta marejesho.');
     }
+    if (!adminPassword || !adminPassword.trim()) {
+      throw new Error('Tafadhali weka nenosiri (password) la Msimamizi Mkuu (Admin) ili kufuta risiti.');
+    }
+    await verifyAdminPasswordOnServer(adminPassword, 'delete_receipt');
     const parentLoan = loans.find((l) => l.id === repayment.loanId) || null;
     let updatedLoan: Loan | null = null;
     if (parentLoan) {
@@ -2150,6 +2233,11 @@ export default function App() {
       reviewNote: string;
     },
   ) => {
+    const eligibility = checkLoanCapitalEligibility(capitalSummary, terms.principal);
+    if (!eligibility.allowed) {
+      setSyncNotice(eligibility.message);
+      throw new Error(eligibility.message);
+    }
     const uid = isCloudReady && cloudUser ? cloudUser.uid : 'local';
     const calc = calculateLoan(
       terms.principal,
@@ -2313,7 +2401,14 @@ export default function App() {
     );
   };
 
-  const handleDeleteApplication = async (applicationId: string) => {
+  const handleDeleteApplication = async (applicationId: string, adminPassword: string) => {
+    if (!hasPermission(authSession, 'manage_applications')) {
+      throw new Error('Huna ruhusa ya kufuta maombi ya wateja.');
+    }
+    if (!adminPassword || !adminPassword.trim()) {
+      throw new Error('Tafadhali weka nenosiri (password) la Msimamizi Mkuu (Admin) ili kufuta ombi la mteja.');
+    }
+    await verifyAdminPasswordOnServer(adminPassword, 'delete_application');
     if (isCloudReady && cloudUser) {
       await firestoreDeleteApplication(applicationId);
     }
@@ -2843,6 +2938,8 @@ export default function App() {
                   onDeleteTask={handleDeleteTask}
                   canManageCompany={hasPermission(authSession, 'manage_company_settings')}
                   onQuickUploadLogo={handleQuickUploadLogo}
+                  capitalSummary={capitalSummary}
+                  onOpenCapital={() => setActiveTab('capital')}
                 />
               )}
 
@@ -2850,6 +2947,8 @@ export default function App() {
                 <ApplicationsView
                   applications={loanApplications}
                   company={company}
+                  capitalSummary={capitalSummary}
+                  onOpenCapital={() => setActiveTab('capital')}
                   onApprove={handleApproveApplication}
                   onReject={handleRejectApplication}
                   onDelete={handleDeleteApplication}
@@ -2864,6 +2963,8 @@ export default function App() {
                   loanTypes={loanTypes}
                   company={company}
                   prefillCalc={prefillCalc}
+                  capitalSummary={capitalSummary}
+                  onOpenCapital={() => setActiveTab('capital')}
                   onCreateCustomerAndLoan={handleCreateCustomerAndLoan}
                   onAddLoanToCustomer={handleAddLoanToCustomer}
                   onUpdateCustomer={handleUpdateCustomer}
@@ -2950,6 +3051,29 @@ export default function App() {
                   company={company}
                   staffAccounts={staffAccounts}
                   onOpenTraReturns={() => setActiveTab('tra_returns')}
+                />
+              )}
+
+              {activeTab === 'accounting_sheets' && (
+                <AccountingSheetsView
+                  company={company}
+                  customers={customers}
+                  loans={loans}
+                  repayments={repayments}
+                  onOpenExpenses={() => setActiveTab('office_expenses')}
+                  onOpenTraReturns={() => setActiveTab('tra_returns')}
+                />
+              )}
+
+              {activeTab === 'capital' && (
+                <CapitalManagementView
+                  company={company}
+                  loans={loans}
+                  repayments={repayments}
+                  capitalStore={capitalStore}
+                  capitalSummary={capitalSummary}
+                  onSaveCapitalStore={handleSaveCapitalStore}
+                  onOpenAccounting={() => setActiveTab('accounting_sheets')}
                 />
               )}
 

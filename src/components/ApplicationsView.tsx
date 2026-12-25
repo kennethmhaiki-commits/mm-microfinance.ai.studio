@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -35,10 +36,14 @@ import {
   IdPreviewTriggerBadge,
 } from './IdAttachmentControls';
 import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
+import { AdminPasswordConfirmField } from './AdminPasswordConfirmField';
+import { CapitalSummary, checkLoanCapitalEligibility } from '../utils/capital';
 
 interface ApplicationsViewProps {
   applications: LoanApplication[];
   company: CompanySettings;
+  capitalSummary?: CapitalSummary;
+  onOpenCapital?: () => void;
   onApprove: (
     application: LoanApplication,
     approvedTerms: {
@@ -53,12 +58,14 @@ interface ApplicationsViewProps {
     },
   ) => Promise<void>;
   onReject: (application: LoanApplication, reason: string) => Promise<void>;
-  onDelete: (applicationId: string) => Promise<void>;
+  onDelete: (applicationId: string, adminPassword: string) => Promise<void>;
 }
 
 export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   applications,
   company,
+  capitalSummary,
+  onOpenCapital,
   onApprove,
   onReject,
   onDelete,
@@ -71,6 +78,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
   const [idPreviewTarget, setIdPreviewTarget] = useState<LoanApplication | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
 
   const filtered = useMemo(() => {
     return applications
@@ -347,6 +355,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                           type="button"
                           onClick={() => {
                             setDeleteError('');
+                            setDeleteAdminPassword('');
                             setDeleteTarget(app);
                           }}
                           title="Futa Ombi"
@@ -368,6 +377,8 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
         <ApproveModal
           application={approveTarget}
           defaultPenaltyPercent={company.defaultPenaltyPercent}
+          capitalSummary={capitalSummary}
+          onOpenCapital={onOpenCapital}
           onPreviewId={
             isSafeAttachmentDataUrl(approveTarget.idAttachmentDataUrl)
               ? () => setIdPreviewTarget(approveTarget)
@@ -414,8 +425,32 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
               Je, una uhakika unataka kufuta ombi la mkopo la{' '}
               <strong>{deleteTarget.fullName}</strong> ({formatTZS(deleteTarget.requestedAmount)})? Hatua hii haiwezi kutenguliwa.
             </p>
+            <AdminPasswordConfirmField
+              inputId="application-delete-admin-password"
+              value={deleteAdminPassword}
+              onChange={(val) => {
+                setDeleteAdminPassword(val);
+                if (deleteError) setDeleteError('');
+              }}
+              disabled={deleting}
+              helperText="Kufuta ombi la mteja wa mtandaoni kunahitaji password ya Msimamizi Mkuu (Admin)."
+              onSubmitEnter={async () => {
+                if (!deleteAdminPassword.trim() || deleting) return;
+                setDeleting(true);
+                setDeleteError('');
+                try {
+                  await onDelete(deleteTarget.id, deleteAdminPassword);
+                  setDeleteAdminPassword('');
+                  setDeleteTarget(null);
+                } catch (err) {
+                  setDeleteError(formatFirestoreErrorForUser(err));
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+            />
             {deleteError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-medium">
                 {deleteError}
               </div>
             )}
@@ -423,19 +458,24 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
+                onClick={() => {
+                  setDeleteAdminPassword('');
+                  setDeleteError('');
+                  setDeleteTarget(null);
+                }}
                 className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Ghairi
               </button>
               <button
                 type="button"
-                disabled={deleting}
+                disabled={deleting || !deleteAdminPassword.trim()}
                 onClick={async () => {
                   setDeleting(true);
                   setDeleteError('');
                   try {
-                    await onDelete(deleteTarget.id);
+                    await onDelete(deleteTarget.id, deleteAdminPassword);
+                    setDeleteAdminPassword('');
                     setDeleteTarget(null);
                   } catch (err) {
                     setDeleteError(formatFirestoreErrorForUser(err));
@@ -445,7 +485,7 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
                 }}
                 className="px-4 py-2 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-60"
               >
-                {deleting ? 'Inafuta...' : 'Ndiyo, Futa Ombi'}
+                {deleting ? 'Inahakiki & Kufuta...' : 'Ndiyo, Futa Ombi'}
               </button>
             </div>
           </div>
@@ -458,6 +498,8 @@ export const ApplicationsView: React.FC<ApplicationsViewProps> = ({
 const ApproveModal: React.FC<{
   application: LoanApplication;
   defaultPenaltyPercent: number;
+  capitalSummary?: CapitalSummary;
+  onOpenCapital?: () => void;
   onPreviewId?: () => void;
   onClose: () => void;
   onConfirm: (terms: {
@@ -470,7 +512,15 @@ const ApproveModal: React.FC<{
     startDate: string;
     reviewNote: string;
   }) => Promise<void>;
-}> = ({ application, defaultPenaltyPercent, onPreviewId, onClose, onConfirm }) => {
+}> = ({
+  application,
+  defaultPenaltyPercent,
+  capitalSummary,
+  onOpenCapital,
+  onPreviewId,
+  onClose,
+  onConfirm,
+}) => {
   const [principal, setPrincipal] = useState(String(application.requestedAmount));
   const [interestType, setInterestType] = useState<InterestType>(application.interestType);
   const [interestValue, setInterestValue] = useState(String(application.interestValue));
@@ -495,9 +545,18 @@ const ApproveModal: React.FC<{
     [principal, interestType, interestValue, frequency, durationCount, startDate],
   );
 
+  const capitalCheck = useMemo(
+    () => (capitalSummary ? checkLoanCapitalEligibility(capitalSummary, calc.principal) : null),
+    [capitalSummary, calc.principal],
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (capitalCheck && !capitalCheck.allowed) {
+      setFormError(capitalCheck.message);
+      return;
+    }
     if (calc.principal < 1000) {
       setFormError('Kiasi kilichopitishwa lazima kiwe angalau Tsh 1,000.');
       return;
@@ -687,6 +746,46 @@ const ApproveModal: React.FC<{
             <span>Mwisho: <strong className="text-slate-900">{formatDateSW(calc.endDate)}</strong></span>
           </div>
 
+          {capitalCheck && (
+            <div
+              className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+                !capitalCheck.allowed
+                  ? 'bg-red-50 border-red-300 text-red-900'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              {!capitalCheck.allowed && (
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 flex-1">
+                {!capitalCheck.allowed ? (
+                  <>
+                    <div className="font-bold">Mtaji Hautoshi — Mkopo Umezuiwa</div>
+                    <p className="leading-relaxed">{capitalCheck.message}</p>
+                    {onOpenCapital && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenCapital();
+                        }}
+                        className="mt-1 inline-flex items-center px-2.5 py-1 rounded bg-red-700 text-white font-semibold hover:bg-red-800"
+                      >
+                        Fungua Mtaji wa Mikopo
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div>
+                    Mtaji uliopo: <strong className="font-mono-num">{formatTZS(capitalCheck.availableCapital)}</strong>
+                    {' · '}
+                    Utakaobaki baada ya mkopo: <strong className="font-mono-num">{formatTZS(capitalCheck.remainingAfterLoan)}</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {formError && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
               {formError}
@@ -703,8 +802,8 @@ const ApproveModal: React.FC<{
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+              disabled={saving || Boolean(capitalCheck && !capitalCheck.allowed)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? 'Inapitisha...' : 'Thibitisha & Pitisha Mkopo'}
             </button>

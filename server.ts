@@ -1245,6 +1245,109 @@ async function startServer() {
     res.json({ ok: true, session: check.session });
   });
 
+  const adminVerifyAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  app.post('/api/auth/verify-admin-password', (req: Request, res: Response) => {
+    const body = (req.body || {}) as { password?: unknown; action?: unknown };
+    const action =
+      body.action === 'delete_customer' ||
+      body.action === 'delete_receipt' ||
+      body.action === 'delete_application'
+        ? body.action
+        : undefined;
+
+    if (!action) {
+      res.status(400).json({
+        ok: false,
+        error: 'Kitendo kinachothibitishwa hakijatambulika.',
+      });
+      return;
+    }
+
+    const requiredPerm: StaffPermissionKey =
+      action === 'delete_customer'
+        ? 'edit_delete_customers'
+        : action === 'delete_application'
+          ? 'manage_applications'
+          : 'collect_repayments';
+    const session = requireAuthAndPermission(req, res, requiredPerm, false);
+    if (!session) return;
+
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!password) {
+      res.status(400).json({
+        ok: false,
+        error: 'Tafadhali weka nenosiri (password) la Msimamizi Mkuu (Admin) ili kuendelea.',
+      });
+      return;
+    }
+
+    if (password.length > 256) {
+      res.status(400).json({
+        ok: false,
+        error: 'Nenosiri halikubaliki.',
+      });
+      return;
+    }
+
+    // Simple in-memory rate limit per actor to mitigate guessing
+    const actorKey = `${session.actorType}:${session.staffId || session.username.toLowerCase()}`;
+    const now = Date.now();
+    const record = adminVerifyAttempts.get(actorKey);
+    if (record && now < record.resetAt && record.count >= 5) {
+      const waitSecs = Math.max(1, Math.ceil((record.resetAt - now) / 1000));
+      res.status(429).json({
+        ok: false,
+        error: `Umejaribu nenosiri lisilo sahihi mara nyingi. Tafadhali subiri sekunde ${waitSecs} kabla ya kujaribu tena.`,
+      });
+      return;
+    }
+
+    const envCfg = getEnvAdminConfig();
+    let verified = false;
+    let adminConfigured = false;
+    let verifiedAdminUsername = '';
+
+    if (envCfg.configured) {
+      adminConfigured = true;
+      verified = safeEqualText(password, envCfg.password);
+      verifiedAdminUsername = envCfg.username;
+    } else if (authStore.claimedAdmin) {
+      adminConfigured = true;
+      verified = verifyPasswordScrypt(password, authStore.claimedAdmin.passwordHash);
+      verifiedAdminUsername = authStore.claimedAdmin.username;
+    }
+
+    if (!adminConfigured) {
+      res.status(409).json({
+        ok: false,
+        error: 'Nenosiri la Msimamizi Mkuu bado halijawekwa kwenye seva.',
+      });
+      return;
+    }
+
+    if (!verified) {
+      const nextCount = record && now < record.resetAt ? record.count + 1 : 1;
+      adminVerifyAttempts.set(actorKey, {
+        count: nextCount,
+        resetAt: record && now < record.resetAt ? record.resetAt : now + 60_000,
+      });
+      res.status(403).json({
+        ok: false,
+        error: 'Nenosiri la Msimamizi Mkuu (Admin) si sahihi. Kitendo cha kufuta kimezuiliwa.',
+      });
+      return;
+    }
+
+    adminVerifyAttempts.delete(actorKey);
+    res.json({
+      ok: true,
+      verified: true,
+      action,
+      verifiedBy: verifiedAdminUsername,
+    });
+  });
+
   app.post('/api/staff/hash-password', (req: Request, res: Response) => {
     const session = requireAuthAndPermission(req, res, undefined, true);
     if (!session) return;

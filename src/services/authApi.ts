@@ -130,6 +130,41 @@ export async function hashStaffPasswordOnServer(password: string): Promise<strin
   return data.passwordHash;
 }
 
+export type AdminConfirmAction = 'delete_customer' | 'delete_receipt' | 'delete_application';
+
+export async function verifyAdminPasswordOnServer(
+  password: string,
+  action: AdminConfirmAction,
+): Promise<{ verified: boolean; verifiedBy: string }> {
+  const trimmed = password;
+  if (!trimmed) {
+    throw new Error('Tafadhali weka nenosiri la Msimamizi Mkuu (Admin) ili kufuta.');
+  }
+  const res = await fetch('/api/auth/verify-admin-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify({ password: trimmed, action }),
+  });
+  const data = await parseJsonSafe<{
+    ok?: boolean;
+    verified?: boolean;
+    verifiedBy?: string;
+    error?: string;
+  }>(res);
+  if (!res.ok || !data || !data.ok || !data.verified) {
+    throw new Error(
+      data?.error || 'Nenosiri la Msimamizi Mkuu (Admin) si sahihi. Kitendo kimezuiliwa.',
+    );
+  }
+  return {
+    verified: true,
+    verifiedBy: data.verifiedBy || 'Admin',
+  };
+}
+
 export async function syncStaffDirectoryToServer(staffAccounts: StaffAccount[]): Promise<void> {
   if (!inMemoryBearerToken) return;
   const res = await fetch('/api/staff/sync', {

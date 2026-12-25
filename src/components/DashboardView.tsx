@@ -13,7 +13,9 @@ import {
   FileText,
   ImagePlus,
   Landmark,
+  Lock,
   Mail,
+  PiggyBank,
   Receipt,
   Send,
   Smartphone,
@@ -44,6 +46,7 @@ import { DashboardTaskInput, DashboardTasksSection } from './DashboardTasksSecti
 import { MonthlyFirestoreSummarySection } from './MonthlyFirestoreSummarySection';
 import { RevenueBarChart } from './RevenueBarChart';
 import { WeeklyCollectionsChart } from './WeeklyCollectionsChart';
+import type { CapitalSummary } from '../utils/capital';
 
 interface DashboardViewProps {
   customers: Customer[];
@@ -76,6 +79,8 @@ interface DashboardViewProps {
   onDeleteTask?: (taskId: string) => Promise<void>;
   canManageCompany?: boolean;
   onQuickUploadLogo?: (file: File) => Promise<void>;
+  capitalSummary?: CapitalSummary;
+  onOpenCapital?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -109,6 +114,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onDeleteTask,
   canManageCompany = false,
   onQuickUploadLogo,
+  capitalSummary,
+  onOpenCapital,
 }) => {
   const canSendMessages = !session || hasPermission(session, 'send_messages');
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -418,6 +425,88 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Lending Capital Pool Health Strip */}
+      {capitalSummary && (!session || hasPermission(session, 'view_revenue_reports')) && (
+        <section
+          className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
+            capitalSummary.isBlockingLoans
+              ? 'bg-red-50 border-red-300'
+              : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                capitalSummary.isBlockingLoans
+                  ? 'bg-red-100 text-red-700'
+                  : 'bg-emerald-100 text-emerald-800'
+              }`}
+            >
+              {capitalSummary.isBlockingLoans ? (
+                <Lock className="w-5 h-5" />
+              ) : (
+                <PiggyBank className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  className={`text-sm font-bold ${
+                    capitalSummary.isBlockingLoans ? 'text-red-900' : 'text-slate-900'
+                  }`}
+                >
+                  {capitalSummary.isBlockingLoans
+                    ? 'Tahadhari: Mikopo Imesimamishwa (Mtaji Umepungua)'
+                    : 'Mtaji wa Kutolea Mikopo'}
+                </h3>
+                <span
+                  className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    capitalSummary.isBlockingLoans
+                      ? 'bg-red-200 text-red-900'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  {capitalSummary.isBlockingLoans
+                    ? 'IMEZUIWA'
+                    : capitalSummary.settings.enforceCapitalLimit
+                      ? 'UDHIBITI UMEWASHWA'
+                      : 'UDHIBITI UMEZIMWA'}
+                </span>
+              </div>
+              <p
+                className={`text-xs mt-0.5 ${
+                  capitalSummary.isBlockingLoans ? 'text-red-800' : 'text-slate-600'
+                }`}
+              >
+                Mtaji Uliopo:{' '}
+                <strong className="font-mono-num">{formatTZS(capitalSummary.availableCapital)}</strong>
+                {' · '}
+                Kiwango cha Chini:{' '}
+                <strong className="font-mono-num">{formatTZS(capitalSummary.minimumReserve)}</strong>
+                {' · '}
+                Unachoweza Kutoa:{' '}
+                <strong className="font-mono-num">{formatTZS(capitalSummary.lendableAboveFloor)}</strong>
+              </p>
+            </div>
+          </div>
+
+          {onOpenCapital && (
+            <button
+              type="button"
+              onClick={onOpenCapital}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                capitalSummary.isBlockingLoans
+                  ? 'bg-red-700 text-white hover:bg-red-800'
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
+              }`}
+            >
+              <PiggyBank className="w-3.5 h-3.5" />
+              <span>{capitalSummary.isBlockingLoans ? 'Ongeza Mtaji Sasa' : 'Simamia Mtaji'}</span>
+            </button>
+          )}
+        </section>
+      )}
 
       {/* Portfolio Financial Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

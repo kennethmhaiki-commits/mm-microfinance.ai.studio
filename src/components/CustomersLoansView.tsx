@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -48,6 +49,8 @@ import {
   IdPreviewTriggerBadge,
 } from './IdAttachmentControls';
 import { isSafeAttachmentDataUrl } from '../utils/idAttachment';
+import { AdminPasswordConfirmField } from './AdminPasswordConfirmField';
+import { CapitalSummary, checkLoanCapitalEligibility } from '../utils/capital';
 
 interface CustomersLoansViewProps {
   customers: Customer[];
@@ -97,13 +100,15 @@ interface CustomersLoansViewProps {
     >,
   ) => Promise<void>;
   onUpdateCustomer: (customer: Customer) => Promise<void>;
-  onDeleteCustomer: (customerId: string) => Promise<void>;
+  onDeleteCustomer: (customerId: string, adminPassword: string) => Promise<void>;
   onOpenRepay: (loan: Loan) => void;
   onOpenContract: (loanId: string) => void;
   onOpenMessaging: (customerId: string) => void;
   onOpenBankDebit: (customerId: string) => void;
   onOpenOnlineCustomers?: () => void;
   canEditDeleteCustomers?: boolean;
+  capitalSummary?: CapitalSummary;
+  onOpenCapital?: () => void;
 }
 
 export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
@@ -123,6 +128,8 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
   onOpenBankDebit,
   onOpenOnlineCustomers,
   canEditDeleteCustomers = true,
+  capitalSummary,
+  onOpenCapital,
 }) => {
   const [showRegisterForm, setShowRegisterForm] = useState(Boolean(prefillCalc));
   const [searchTerm, setSearchTerm] = useState('');
@@ -185,6 +192,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
   const [deletingCustomer, setDeletingCustomer] = useState<Customer | null>(null);
   const [deletingCustomerBusy, setDeletingCustomerBusy] = useState(false);
   const [deleteCustomerError, setDeleteCustomerError] = useState('');
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
   const [addingLoanCustomer, setAddingLoanCustomer] = useState<Customer | null>(null);
   const [statementCustomer, setStatementCustomer] = useState<Customer | null>(null);
   const [idPreviewCustomer, setIdPreviewCustomer] = useState<Customer | null>(null);
@@ -265,6 +273,13 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
     if (issueLoanNow && pNum <= 0) {
       setFormError('Kiasi cha mkopo lazima kiwe kikubwa kuliko sifuri.');
       return;
+    }
+    if (issueLoanNow && capitalSummary) {
+      const check = checkLoanCapitalEligibility(capitalSummary, pNum);
+      if (!check.allowed) {
+        setFormError(check.message);
+        return;
+      }
     }
 
     setSaving(true);
@@ -877,6 +892,53 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Capital Check Banner */}
+              {capitalSummary && (() => {
+                const check = checkLoanCapitalEligibility(capitalSummary, previewCalc.principal);
+                return (
+                  <div
+                    className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+                      !check.allowed
+                        ? 'bg-red-50 border-red-300 text-red-900'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    }`}
+                  >
+                    {!check.allowed && (
+                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-1 flex-1">
+                      {!check.allowed ? (
+                        <>
+                          <div className="font-bold">Mtaji Hautoshi — Mkopo Umezuiwa</div>
+                          <p className="leading-relaxed">{check.message}</p>
+                          {onOpenCapital && (
+                            <button
+                              type="button"
+                              onClick={onOpenCapital}
+                              className="mt-1 inline-flex items-center px-2.5 py-1 rounded bg-red-700 text-white font-semibold hover:bg-red-800"
+                            >
+                              Fungua Mtaji wa Mikopo
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <div>
+                          Mtaji uliopo: <strong className="font-mono-num">{formatTZS(check.availableCapital)}</strong>
+                          {' · '}
+                          Utakaobaki baada ya mkopo: <strong className="font-mono-num">{formatTZS(check.remainingAfterLoan)}</strong>
+                          {capitalSummary.minimumReserve > 0 && (
+                            <>
+                              {' · '}
+                              Kiwango cha chini: <strong className="font-mono-num">{formatTZS(capitalSummary.minimumReserve)}</strong>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -896,8 +958,15 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-60"
+              disabled={
+                saving ||
+                Boolean(
+                  issueLoanNow &&
+                    capitalSummary &&
+                    !checkLoanCapitalEligibility(capitalSummary, previewCalc.principal).allowed,
+                )
+              }
+              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving
                 ? 'Inahifadhi...'
@@ -1131,6 +1200,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                           onClick={() => {
                             if (!canEditDeleteCustomers) return;
                             setDeleteCustomerError('');
+                            setDeleteAdminPassword('');
                             setDeletingCustomer(row.customer);
                           }}
                           title={
@@ -1174,8 +1244,35 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
               Unakaribia kufuta taarifa za <strong>{deletingCustomer.fullName}</strong> pamoja na kumbukumbu za mikopo na risiti zake zote. Hatua hii haiwezi kutenguliwa.
             </p>
+            <div className="mt-4">
+              <AdminPasswordConfirmField
+                inputId="customer-delete-admin-password"
+                value={deleteAdminPassword}
+                onChange={(val) => {
+                  setDeleteAdminPassword(val);
+                  if (deleteCustomerError) setDeleteCustomerError('');
+                }}
+                disabled={deletingCustomerBusy}
+                helperText="Kufuta mteja kunahitaji nenosiri (password) la Msimamizi Mkuu (Admin)."
+                onSubmitEnter={async () => {
+                  if (!deleteAdminPassword.trim() || deletingCustomerBusy) return;
+                  const id = deletingCustomer.id;
+                  setDeletingCustomerBusy(true);
+                  setDeleteCustomerError('');
+                  try {
+                    await onDeleteCustomer(id, deleteAdminPassword);
+                    setDeleteAdminPassword('');
+                    setDeletingCustomer(null);
+                  } catch (err) {
+                    setDeleteCustomerError(formatFirestoreErrorForUser(err));
+                  } finally {
+                    setDeletingCustomerBusy(false);
+                  }
+                }}
+              />
+            </div>
             {deleteCustomerError && (
-              <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+              <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-medium">
                 {deleteCustomerError}
               </div>
             )}
@@ -1183,20 +1280,25 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
               <button
                 type="button"
                 disabled={deletingCustomerBusy}
-                onClick={() => setDeletingCustomer(null)}
+                onClick={() => {
+                  setDeleteAdminPassword('');
+                  setDeleteCustomerError('');
+                  setDeletingCustomer(null);
+                }}
                 className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
               >
                 Ghairi
               </button>
               <button
                 type="button"
-                disabled={deletingCustomerBusy}
+                disabled={deletingCustomerBusy || !deleteAdminPassword.trim()}
                 onClick={async () => {
                   const id = deletingCustomer.id;
                   setDeletingCustomerBusy(true);
                   setDeleteCustomerError('');
                   try {
-                    await onDeleteCustomer(id);
+                    await onDeleteCustomer(id, deleteAdminPassword);
+                    setDeleteAdminPassword('');
                     setDeletingCustomer(null);
                   } catch (err) {
                     setDeleteCustomerError(formatFirestoreErrorForUser(err));
@@ -1206,7 +1308,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                 }}
                 className="px-4 py-2 text-xs font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-60"
               >
-                {deletingCustomerBusy ? 'Inafuta...' : 'Ndiyo, Futa Mteja'}
+                {deletingCustomerBusy ? 'Inahakiki & Kufuta...' : 'Ndiyo, Futa Mteja'}
               </button>
             </div>
           </div>
@@ -1219,6 +1321,8 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
           customer={addingLoanCustomer}
           loanTypes={loanTypes}
           company={company}
+          capitalSummary={capitalSummary}
+          onOpenCapital={onOpenCapital}
           onClose={() => setAddingLoanCustomer(null)}
           onSubmit={async (loanPayload) => {
             await onAddLoanToCustomer(addingLoanCustomer.id, loanPayload);
@@ -1510,6 +1614,8 @@ const AddLoanModal: React.FC<{
   customer: Customer;
   loanTypes: LoanType[];
   company: CompanySettings;
+  capitalSummary?: CapitalSummary;
+  onOpenCapital?: () => void;
   onClose: () => void;
   onSubmit: (
     loanData: Omit<
@@ -1526,7 +1632,7 @@ const AddLoanModal: React.FC<{
       | 'updatedAt'
     >,
   ) => Promise<void>;
-}> = ({ customer, loanTypes, company, onClose, onSubmit }) => {
+}> = ({ customer, loanTypes, company, capitalSummary, onOpenCapital, onClose, onSubmit }) => {
   const firstType = loanTypes[0];
   const [loanTypeName, setLoanTypeName] = useState(firstType?.name || 'Mkopo wa Biashara');
   const [principal, setPrincipal] = useState('150000');
@@ -1563,9 +1669,18 @@ const AddLoanModal: React.FC<{
     [principal, interestType, interestValue, frequency, durationCount, startDate],
   );
 
+  const capitalCheck = useMemo(
+    () => (capitalSummary ? checkLoanCapitalEligibility(capitalSummary, calc.principal) : null),
+    [capitalSummary, calc.principal],
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (capitalCheck && !capitalCheck.allowed) {
+      setFormError(capitalCheck.message);
+      return;
+    }
     if (calc.principal <= 0) {
       setFormError('Kiasi cha mkopo lazima kiwe kikubwa kuliko sifuri.');
       return;
@@ -1738,6 +1853,46 @@ const AddLoanModal: React.FC<{
             <span>Mwisho: <strong className="text-slate-900">{formatDateSW(calc.endDate)}</strong></span>
           </div>
 
+          {capitalCheck && (
+            <div
+              className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+                !capitalCheck.allowed
+                  ? 'bg-red-50 border-red-300 text-red-900'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              {!capitalCheck.allowed && (
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 flex-1">
+                {!capitalCheck.allowed ? (
+                  <>
+                    <div className="font-bold">Mtaji Hautoshi — Mkopo Umezuiwa</div>
+                    <p className="leading-relaxed">{capitalCheck.message}</p>
+                    {onOpenCapital && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenCapital();
+                        }}
+                        className="mt-1 inline-flex items-center px-2.5 py-1 rounded bg-red-700 text-white font-semibold hover:bg-red-800"
+                      >
+                        Fungua Mtaji wa Mikopo
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div>
+                    Mtaji uliopo: <strong className="font-mono-num">{formatTZS(capitalCheck.availableCapital)}</strong>
+                    {' · '}
+                    Utakaobaki baada ya mkopo: <strong className="font-mono-num">{formatTZS(capitalCheck.remainingAfterLoan)}</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {formError && (
             <div className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg">
               {formError}
@@ -1754,8 +1909,8 @@ const AddLoanModal: React.FC<{
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+              disabled={saving || Boolean(capitalCheck && !capitalCheck.allowed)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? 'Inahifadhi...' : 'Thibitisha Mkopo'}
             </button>

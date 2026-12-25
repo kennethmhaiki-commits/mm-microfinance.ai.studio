@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const FIRESTORE_DATABASE_ID =
@@ -8,7 +8,13 @@ const FIRESTORE_DATABASE_ID =
   'ai-studio-def5f753-30a4-45be-ab3e-ee2c5b8679c7';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, FIRESTORE_DATABASE_ID);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalAutoDetectLongPolling: true,
+  },
+  FIRESTORE_DATABASE_ID,
+);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -157,13 +163,29 @@ export async function verifyFirestoreConnection(contextLabel: string): Promise<{
       };
     }
 
-    console.error('[Firestore Connection Failed]', {
-      context: contextLabel,
-      projectId: firebaseConfig.projectId,
-      databaseId: FIRESTORE_DATABASE_ID,
-      error: error instanceof Error ? error.message : String(error),
-      checkedAt,
-    });
+    const isOfflineErr =
+      msg.includes('client is offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('network') ||
+      msg.includes('did not respond');
+
+    if (isOfflineErr && contextLabel === 'app_boot') {
+      console.warn('[Firestore Connection Pending]', {
+        context: contextLabel,
+        projectId: firebaseConfig.projectId,
+        databaseId: FIRESTORE_DATABASE_ID,
+        error: error instanceof Error ? error.message : String(error),
+        checkedAt,
+      });
+    } else {
+      console.error('[Firestore Connection Failed]', {
+        context: contextLabel,
+        projectId: firebaseConfig.projectId,
+        databaseId: FIRESTORE_DATABASE_ID,
+        error: error instanceof Error ? error.message : String(error),
+        checkedAt,
+      });
+    }
     return {
       connected: false,
       databaseId: FIRESTORE_DATABASE_ID,
@@ -176,7 +198,10 @@ export async function verifyFirestoreConnection(contextLabel: string): Promise<{
 export async function testConnection(): Promise<void> {
   const result = await verifyFirestoreConnection('app_boot');
   if (!result.connected) {
-    console.error('Please check your Firebase configuration or network connection.');
+    // One delayed retry after long-polling fallback initializes
+    window.setTimeout(() => {
+      void verifyFirestoreConnection('app_boot_retry');
+    }, 3500);
   }
 }
 

@@ -19,6 +19,7 @@ import { downloadReceiptPdf } from '../services/pdfStatement';
 import { CompanyLogoImage } from './CompanyLogoImage';
 import { CompanyLogoWatermark } from './CompanyLogoWatermark';
 import { OfficeStamp } from './OfficeStamp';
+import { AdminPasswordConfirmField } from './AdminPasswordConfirmField';
 import {
   buildReceiptHtml,
   buildReceiptShareText,
@@ -37,7 +38,7 @@ interface ReceiptModalProps {
   customer: Customer | undefined;
   company: CompanySettings;
   onClose: () => void;
-  onDeleteRepayment?: (repayment: Repayment) => Promise<void>;
+  onDeleteRepayment?: (repayment: Repayment, adminPassword: string) => Promise<void>;
   onShareLogged?: (
     channel: 'whatsapp' | 'sms',
     messageBody: string,
@@ -60,6 +61,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
 
   const shareText = useMemo(() => {
     if (!repayment || !loan || !customer) return '';
@@ -371,6 +373,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   type="button"
                   onClick={() => {
                     setDeleteError(null);
+                    setDeleteAdminPassword('');
                     setConfirmingDelete(true);
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-300 hover:bg-red-50 rounded-lg"
@@ -380,13 +383,37 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-start gap-2 text-xs text-red-900 font-medium">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
                   <span>
                     Futa risiti #{repayment.receiptNumber} ({formatTZS(repayment.amount)}) na urudishe salio la mkopo wa {customer.fullName}?
                   </span>
                 </div>
+                <AdminPasswordConfirmField
+                  inputId="receipt-modal-delete-admin-password"
+                  value={deleteAdminPassword}
+                  onChange={(val) => {
+                    setDeleteAdminPassword(val);
+                    if (deleteError) setDeleteError(null);
+                  }}
+                  disabled={deleting}
+                  helperText="Kufuta risiti hii kunahitaji nenosiri (password) la Msimamizi Mkuu (Admin)."
+                  onSubmitEnter={async () => {
+                    if (!deleteAdminPassword.trim() || deleting) return;
+                    setDeleting(true);
+                    setDeleteError(null);
+                    try {
+                      await onDeleteRepayment(repayment, deleteAdminPassword);
+                      setDeleteAdminPassword('');
+                    } catch (err) {
+                      setDeleteError(
+                        err instanceof Error ? err.message : 'Imeshindikana kufuta rejesho.',
+                      );
+                      setDeleting(false);
+                    }
+                  }}
+                />
                 {deleteError && (
                   <div className="text-xs text-red-800 font-semibold">{deleteError}</div>
                 )}
@@ -396,6 +423,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     disabled={deleting}
                     onClick={() => {
                       setConfirmingDelete(false);
+                      setDeleteAdminPassword('');
                       setDeleteError(null);
                     }}
                     className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
@@ -404,12 +432,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={deleting}
+                    disabled={deleting || !deleteAdminPassword.trim()}
                     onClick={async () => {
                       setDeleting(true);
                       setDeleteError(null);
                       try {
-                        await onDeleteRepayment(repayment);
+                        await onDeleteRepayment(repayment, deleteAdminPassword);
+                        setDeleteAdminPassword('');
                       } catch (err) {
                         setDeleteError(
                           err instanceof Error ? err.message : 'Imeshindikana kufuta rejesho.',
@@ -420,7 +449,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-60"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>{deleting ? 'Inafuta...' : 'Ndio, Futa Sasa'}</span>
+                    <span>{deleting ? 'Inahakiki & Kufuta...' : 'Ndio, Futa Sasa'}</span>
                   </button>
                 </div>
               </div>

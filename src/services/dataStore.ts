@@ -612,8 +612,8 @@ export function sanitizeDailyTaskPayload(task: DailyTask, uid: string, isCreate:
 export function subscribeUserCollections(
   user: User,
   callbacks: {
-    onCompany: (items: CompanySettings[]) => void;
-    onLoanTypes: (items: LoanType[]) => void;
+    onCompany: (items: CompanySettings[], meta?: { fromCache: boolean }) => void;
+    onLoanTypes: (items: LoanType[], meta?: { fromCache: boolean }) => void;
     onCustomers: (items: Customer[]) => void;
     onLoans: (items: Loan[]) => void;
     onRepayments: (items: Repayment[]) => void;
@@ -631,6 +631,7 @@ export function subscribeUserCollections(
     (snap) => {
       callbacks.onCompany(
         snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CompanySettings, 'id'>) })),
+        { fromCache: snap.metadata.fromCache },
       );
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'companySettings'),
@@ -641,6 +642,7 @@ export function subscribeUserCollections(
     (snap) => {
       callbacks.onLoanTypes(
         snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LoanType, 'id'>) })),
+        { fromCache: snap.metadata.fromCache },
       );
     },
     (err) => handleFirestoreError(err, OperationType.LIST, 'loanTypes'),
@@ -1345,19 +1347,28 @@ export async function firestoreSaveLoanType(
   lt: LoanType,
   isNew: boolean,
 ): Promise<void> {
+  const docRef = doc(db, 'loanTypes', lt.id);
+  let docActuallyExists = !isNew;
   try {
-    if (isNew) {
-      await setDoc(doc(db, 'loanTypes', lt.id), sanitizeLoanTypePayload(lt, uid, true));
+    const snap = await getDoc(docRef);
+    docActuallyExists = snap.exists();
+  } catch {
+    // Fall back to caller hint if read check is temporarily unavailable
+  }
+
+  try {
+    if (!docActuallyExists) {
+      await setDoc(docRef, sanitizeLoanTypePayload(lt, uid, true));
     } else {
       const updatePayload = sanitizeLoanTypePayload(lt, uid, false);
       delete updatePayload.ownerId;
-      await updateDoc(doc(db, 'loanTypes', lt.id), updatePayload);
+      await updateDoc(docRef, updatePayload);
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message.toLowerCase() : '';
     if (msg.includes('not-found') || msg.includes('no document to update')) {
       try {
-        await setDoc(doc(db, 'loanTypes', lt.id), sanitizeLoanTypePayload(lt, uid, true));
+        await setDoc(docRef, sanitizeLoanTypePayload(lt, uid, true));
         return;
       } catch (createErr) {
         handleFirestoreError(createErr, OperationType.CREATE, `loanTypes/${lt.id}`);
