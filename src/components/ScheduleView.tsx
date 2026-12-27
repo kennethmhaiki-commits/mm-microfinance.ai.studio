@@ -192,6 +192,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                       <div className="text-xs text-slate-600 font-mono-num">
                         {row.customer?.phone} · {getFrequencyLabel(row.loan.frequency)}
                       </div>
+                      <div className="text-[11px] font-mono-num font-medium text-emerald-800 mt-0.5">
+                        Mkopo: {formatDateSW(row.loan.startDate)} → {formatDateSW(row.loan.endDate)}
+                      </div>
                     </td>
                     <td className="px-5 py-3 text-xs text-slate-700">
                       #{row.periodNumber} / {row.loan.durationCount}

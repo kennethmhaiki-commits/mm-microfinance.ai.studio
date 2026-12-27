@@ -1,4 +1,4 @@
-import { and, desc, eq, notInArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, notInArray, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   bankDebitTransactions,
@@ -607,6 +607,117 @@ export async function deleteRepaymentFromSql(
   } catch (error) {
     console.error('Database repayment delete failed:', error);
     throw new Error('Failed to delete repayment from database.', { cause: error });
+  }
+}
+
+export async function deleteCustomerFromSql(
+  userId: number,
+  customerId: string,
+  extraLoanIds: string[] = [],
+): Promise<{ deleted: boolean; deletedLoanCount: number }> {
+  const safeCustomerId = String(customerId || '').trim().slice(0, 128);
+  if (!safeCustomerId) return { deleted: false, deletedLoanCount: 0 };
+
+  const sanitizedExtraLoanIds = Array.isArray(extraLoanIds)
+    ? extraLoanIds
+        .map((id) => String(id || '').trim().slice(0, 128))
+        .filter((id) => /^[a-zA-Z0-9_\-]{1,128}$/.test(id))
+    : [];
+
+  try {
+    return await db.transaction(async (tx) => {
+      const existingLoans = await tx
+        .select({ id: loans.id })
+        .from(loans)
+        .where(and(eq(loans.userId, userId), eq(loans.customerId, safeCustomerId)));
+
+      const allLoanIds = Array.from(
+        new Set([...existingLoans.map((l) => l.id), ...sanitizedExtraLoanIds]),
+      );
+
+      if (allLoanIds.length > 0) {
+        await tx
+          .delete(bankDebitTransactions)
+          .where(
+            and(
+              eq(bankDebitTransactions.userId, userId),
+              or(
+                eq(bankDebitTransactions.customerId, safeCustomerId),
+                inArray(bankDebitTransactions.loanId, allLoanIds),
+              ),
+            ),
+          );
+        await tx
+          .delete(repayments)
+          .where(
+            and(
+              eq(repayments.userId, userId),
+              or(
+                eq(repayments.customerId, safeCustomerId),
+                inArray(repayments.loanId, allLoanIds),
+              ),
+            ),
+          );
+        await tx
+          .delete(loanApplications)
+          .where(
+            and(
+              eq(loanApplications.userId, userId),
+              inArray(loanApplications.approvedLoanId, allLoanIds),
+            ),
+          );
+      } else {
+        await tx
+          .delete(bankDebitTransactions)
+          .where(
+            and(
+              eq(bankDebitTransactions.userId, userId),
+              eq(bankDebitTransactions.customerId, safeCustomerId),
+            ),
+          );
+        await tx
+          .delete(repayments)
+          .where(
+            and(
+              eq(repayments.userId, userId),
+              eq(repayments.customerId, safeCustomerId),
+            ),
+          );
+      }
+
+      await tx
+        .delete(messageLogs)
+        .where(
+          and(
+            eq(messageLogs.userId, userId),
+            eq(messageLogs.customerId, safeCustomerId),
+          ),
+        );
+      await tx
+        .delete(dailyTasks)
+        .where(
+          and(
+            eq(dailyTasks.userId, userId),
+            eq(dailyTasks.customerId, safeCustomerId),
+          ),
+        );
+      await tx
+        .delete(loans)
+        .where(and(eq(loans.userId, userId), eq(loans.customerId, safeCustomerId)));
+
+      const deletedRows = await tx
+        .delete(customers)
+        .where(and(eq(customers.userId, userId), eq(customers.id, safeCustomerId)))
+        .returning({ id: customers.id });
+
+      return {
+        deleted: deletedRows.length > 0,
+        deletedLoanCount: allLoanIds.length,
+      };
+    });
+  } catch (error) {
+    console.error('Database customer cascade delete failed:', error);
+    throw new Error('Failed to delete customer from database.', { cause: error });
   }
 }
 

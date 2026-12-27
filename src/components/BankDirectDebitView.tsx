@@ -736,6 +736,9 @@ export const BankDirectDebitView: React.FC<BankDirectDebitViewProps> = ({
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900">{customer.fullName}</div>
                           <div className="text-slate-500">{loan.loanTypeName}</div>
+                          <div className="text-[11px] font-mono-num font-medium text-emerald-800 mt-0.5 whitespace-nowrap">
+                            {formatDateSW(loan.startDate)} → {formatDateSW(loan.endDate)}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           {customer.bankName && customer.bankAccountNumber && (

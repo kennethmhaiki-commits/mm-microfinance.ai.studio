@@ -23,6 +23,7 @@ export interface CapitalSettings {
   includePrincipalRecovered: boolean;
   includeInterestEarned: boolean;
   subtractOperatingOutflows: boolean;
+  settingsVersion?: number;
 }
 
 export interface CapitalStoreState {
@@ -47,8 +48,9 @@ export function getDefaultCapitalSettings(): CapitalSettings {
     enforceCapitalLimit: true,
     minimumReserve: 0,
     includePrincipalRecovered: true,
-    includeInterestEarned: false,
+    includeInterestEarned: true,
     subtractOperatingOutflows: false,
+    settingsVersion: 2,
   };
 }
 
@@ -96,6 +98,8 @@ export function loadCapitalStore(): CapitalStoreState {
           .filter((i) => i.amount > 0)
       : [];
 
+    const isLegacySettings = (Number(rawSettings.settingsVersion) || 0) < 2;
+
     return {
       settings: {
         enforceCapitalLimit:
@@ -103,18 +107,21 @@ export function loadCapitalStore(): CapitalStoreState {
             ? rawSettings.enforceCapitalLimit
             : true,
         minimumReserve: Math.max(0, Math.round(Number(rawSettings.minimumReserve) || 0)),
-        includePrincipalRecovered:
-          typeof rawSettings.includePrincipalRecovered === 'boolean'
+        includePrincipalRecovered: isLegacySettings
+          ? true
+          : typeof rawSettings.includePrincipalRecovered === 'boolean'
             ? rawSettings.includePrincipalRecovered
             : true,
-        includeInterestEarned:
-          typeof rawSettings.includeInterestEarned === 'boolean'
+        includeInterestEarned: isLegacySettings
+          ? true
+          : typeof rawSettings.includeInterestEarned === 'boolean'
             ? rawSettings.includeInterestEarned
-            : false,
+            : true,
         subtractOperatingOutflows:
           typeof rawSettings.subtractOperatingOutflows === 'boolean'
             ? rawSettings.subtractOperatingOutflows
             : false,
+        settingsVersion: 2,
       },
       injections,
     };
@@ -186,6 +193,8 @@ export interface CapitalSummary {
   totalDisbursed: number;
   principalRecovered: number;
   interestAndPenaltyEarned: number;
+  totalRepaymentsRecovered: number;
+  repaymentsAddedToCapital: number;
   operatingOutflowsPaid: number;
   poolAdditions: number;
   poolDeductions: number;
@@ -200,14 +209,16 @@ export interface CapitalSummary {
 }
 
 function getRepaymentSplit(rep: Repayment): { principal: number; interestAndPenalty: number } {
+  const rawAmt = Math.max(0, Math.round(Number(rep.amount) || 0));
   const p = Math.max(0, Math.round(Number(rep.principalPortion) || 0));
   const intr = Math.max(0, Math.round(Number(rep.interestPortion) || 0));
   const pen = Math.max(0, Math.round(Number(rep.penaltyPortion) || 0));
   const totalSplit = p + intr + pen;
   if (totalSplit > 0) {
-    return { principal: p, interestAndPenalty: intr + pen };
+    const remainder = rawAmt > totalSplit ? rawAmt - totalSplit : 0;
+    return { principal: p + remainder, interestAndPenalty: intr + pen };
   }
-  return { principal: Math.max(0, Math.round(Number(rep.amount) || 0)), interestAndPenalty: 0 };
+  return { principal: rawAmt, interestAndPenalty: 0 };
 }
 
 function computePaidOperatingOutflows(traStore?: TraStoreState | null): {
@@ -368,10 +379,12 @@ export function computeCapitalSummary(params: {
     .map(finalizeRow)
     .sort((a, b) => b.periodKey.localeCompare(a.periodKey));
 
-  const poolAdditions =
-    totalInjected +
+  const totalRepaymentsRecovered = principalRecovered + interestAndPenaltyEarned;
+  const repaymentsAddedToCapital =
     (settings.includePrincipalRecovered ? principalRecovered : 0) +
     (settings.includeInterestEarned ? interestAndPenaltyEarned : 0);
+
+  const poolAdditions = totalInjected + repaymentsAddedToCapital;
 
   const poolDeductions =
     totalDisbursed + (settings.subtractOperatingOutflows ? paidOutflows.total : 0);
@@ -391,6 +404,8 @@ export function computeCapitalSummary(params: {
     totalDisbursed,
     principalRecovered,
     interestAndPenaltyEarned,
+    totalRepaymentsRecovered,
+    repaymentsAddedToCapital,
     operatingOutflowsPaid: paidOutflows.total,
     poolAdditions,
     poolDeductions,

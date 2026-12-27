@@ -1183,6 +1183,8 @@ export function computeAccountingReport(params: {
       expensesPaid += Math.abs(cashDelta);
     } else if (e.source === 'vat_payment') {
       taxesPaid += Math.abs(cashDelta);
+    } else if (e.source === 'capital_injection') {
+      capitalAndBorrowingsNet += cashDelta;
     } else if (e.source === 'manual') {
       const hasFixed = e.lines.some((l) => l.accountCode === '1500');
       const hasDrawings = e.lines.some((l) => l.accountCode === '3030');

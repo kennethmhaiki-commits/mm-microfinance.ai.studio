@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   serverTimestamp,
@@ -297,6 +298,15 @@ function ensureMinLen(val: string | undefined, min: number, max: number, fallbac
   return cleaned.length >= min ? cleaned : fallback.slice(0, max);
 }
 
+function isValidFirestoreId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-zA-Z0-9_\-]{1,128}$/.test(id);
+}
+
+function safeFiniteNonNeg(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
 export function sanitizeCompanyPayload(c: CompanySettings, uid: string, isCreate: boolean) {
   const base: Record<string, unknown> = {
     ownerId: uid,
@@ -535,9 +545,9 @@ export function sanitizeBankDebitPayload(tx: BankDebitTransaction, uid: string) 
     deductionType:
       tx.deductionType === 'gov_check_number' ? 'gov_check_number' : 'bank_direct_debit',
     bankCode: validBank,
-    accountOrCheckNumber: ensureMinLen(tx.accountOrCheckNumber, 1, 40, '-'),
-    amount: Math.max(1, Math.round(Number(tx.amount) || 1)),
-    gatewayReference: ensureMinLen(tx.gatewayReference, 2, 80, 'REF-BANK'),
+    accountOrCheckNumber: ensureMinLen(tx.accountOrCheckNumber, 3, 40, 'N/A'),
+    amount: Math.max(1, Math.round(safeFiniteNonNeg(tx.amount, 1))),
+    gatewayReference: ensureMinLen(tx.gatewayReference, 3, 80, 'REF-BANK'),
     gatewayMode: tx.gatewayMode === 'live_api' ? 'live_api' : 'sandbox_api',
     status: tx.status === 'failed' ? 'failed' : 'completed',
     statusMessage: ensureMinLen(tx.statusMessage, 2, 300, 'Imekatwa'),
@@ -783,6 +793,97 @@ export interface CloudSyncSummary {
   syncedAt: string;
 }
 
+async function upsertDocSafely(
+  collectionName: string,
+  docId: string,
+  uid: string,
+  knownExists: boolean,
+  createPayload: Record<string, unknown>,
+  updatePayload: Record<string, unknown>,
+): Promise<'created' | 'updated' | 'skipped'> {
+  if (!isValidFirestoreId(docId)) {
+    console.warn(`[Firestore Sync Warning] Skipping invalid doc id in ${collectionName}:`, docId);
+    return 'skipped';
+  }
+  const ref = doc(db, collectionName, docId);
+  const path = `${collectionName}/${docId}`;
+  const cleanUpdate = { ...updatePayload };
+  delete cleanUpdate.ownerId;
+  delete cleanUpdate.createdAt;
+
+  if (knownExists) {
+    try {
+      await updateDoc(ref, cleanUpdate);
+      return 'updated';
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('not-found') || msg.includes('no document to update')) {
+        await setDoc(ref, createPayload);
+        return 'created';
+      }
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  try {
+    await setDoc(ref, createPayload);
+    return 'created';
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+      // Document may already exist on server (stale snapshot or concurrent write); inspect before failing.
+      try {
+        const snap = await getDocFromServer(ref);
+        if (snap.exists()) {
+          const existingOwner = (snap.data() as { ownerId?: string })?.ownerId;
+          if (existingOwner && existingOwner !== uid) {
+            console.warn(
+              `[Firestore Sync Warning] Skipping ${path} owned by another account (${existingOwner}).`,
+            );
+            return 'skipped';
+          }
+          await updateDoc(ref, cleanUpdate);
+          return 'updated';
+        }
+      } catch {
+        // Fall through to structured error reporting with exact path
+      }
+    }
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+async function createImmutableDocSafely(
+  collectionName: string,
+  docId: string,
+  payload: Record<string, unknown>,
+): Promise<boolean> {
+  if (!isValidFirestoreId(docId)) {
+    console.warn(`[Firestore Sync Warning] Skipping invalid doc id in ${collectionName}:`, docId);
+    return false;
+  }
+  const ref = doc(db, collectionName, docId);
+  const path = `${collectionName}/${docId}`;
+  try {
+    await setDoc(ref, payload);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+      try {
+        const snap = await getDocFromServer(ref);
+        if (snap.exists()) {
+          // Immutable record already exists on server; no update permitted by design.
+          return false;
+        }
+      } catch {
+        // Fall through to structured error reporting
+      }
+    }
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
 export async function pushLocalSnapshotToFirestore(
   user: User,
   local: LocalStoreSnapshot,
@@ -806,8 +907,26 @@ export async function pushLocalSnapshotToFirestore(
     bankDebits: (local.bankDebitTransactions || []).length,
   });
 
+  const readExisting = async (colName: string) => {
+    const q = query(collection(db, colName), where('ownerId', '==', uid));
+    try {
+      return await getDocsFromServer(q);
+    } catch {
+      return await getDocs(q);
+    }
+  };
+
+  let existingLoanTypesSnap;
+  let existingCustomersSnap;
+  let existingLoansSnap;
+  let existingRepaymentsSnap;
+  let existingMessagesSnap;
+  let existingBankDebitsSnap;
+  let existingStaffSnap;
+  let existingTasksSnap;
+
   try {
-    const [
+    [
       existingLoanTypesSnap,
       existingCustomersSnap,
       existingLoansSnap,
@@ -817,265 +936,380 @@ export async function pushLocalSnapshotToFirestore(
       existingStaffSnap,
       existingTasksSnap,
     ] = await Promise.all([
-      getDocs(query(collection(db, 'loanTypes'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'customers'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'loans'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'repayments'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'messageLogs'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'bankDebitTransactions'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'staffAccounts'), where('ownerId', '==', uid))),
-      getDocs(query(collection(db, 'tasks'), where('ownerId', '==', uid))),
+      readExisting('loanTypes'),
+      readExisting('customers'),
+      readExisting('loans'),
+      readExisting('repayments'),
+      readExisting('messageLogs'),
+      readExisting('bankDebitTransactions'),
+      readExisting('staffAccounts'),
+      readExisting('tasks'),
     ]);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'snapshot_sync_prefetch');
+  }
 
-    const existingLoanTypeIds = new Set(existingLoanTypesSnap.docs.map((d) => d.id));
-    const existingCustomerIds = new Set(existingCustomersSnap.docs.map((d) => d.id));
-    const existingLoansMap = new Map<string, Partial<Loan>>(
-      existingLoansSnap.docs.map((d) => [d.id, d.data() as Partial<Loan>]),
-    );
-    const existingRepaymentIds = new Set(existingRepaymentsSnap.docs.map((d) => d.id));
-    const existingMessageIds = new Set(existingMessagesSnap.docs.map((d) => d.id));
-    const existingBankDebitIds = new Set(existingBankDebitsSnap.docs.map((d) => d.id));
-    const existingStaffIds = new Set(existingStaffSnap.docs.map((d) => d.id));
-    const existingTaskIds = new Set(existingTasksSnap.docs.map((d) => d.id));
+  const existingLoanTypeIds = new Set(existingLoanTypesSnap.docs.map((d) => d.id));
+  const existingCustomerIds = new Set(existingCustomersSnap.docs.map((d) => d.id));
+  const existingLoansMap = new Map<string, Partial<Loan>>(
+    existingLoansSnap.docs.map((d) => [d.id, d.data() as Partial<Loan>]),
+  );
+  const existingRepaymentIds = new Set(existingRepaymentsSnap.docs.map((d) => d.id));
+  const existingMessageIds = new Set(existingMessagesSnap.docs.map((d) => d.id));
+  const existingBankDebitIds = new Set(existingBankDebitsSnap.docs.map((d) => d.id));
+  const existingStaffIds = new Set(existingStaffSnap.docs.map((d) => d.id));
+  const existingTaskIds = new Set(existingTasksSnap.docs.map((d) => d.id));
 
-    // Stage 1: Parent documents (companySettings, loanTypes, customers)
-    const stage1Ops: Array<(batch: WriteBatch) => void> = [];
+  // Stage 1: Parent documents (companySettings, loanTypes, customers, staffAccounts, tasks)
+  const compId = `company_${uid}`.slice(0, 120);
+  let compExists = false;
+  try {
+    const compSnap = await getDocFromServer(doc(db, 'companySettings', compId));
+    compExists = compSnap.exists();
+  } catch {
+    compExists = false;
+  }
 
-    const compId = `company_${uid}`.slice(0, 120);
-    let compExists = false;
-    try {
-      const compSnap = await getDoc(doc(db, 'companySettings', compId));
-      compExists = compSnap.exists();
-    } catch {
-      compExists = false;
-    }
+  const stage1Ops: Array<(batch: WriteBatch) => void> = [];
+  const stage1FallbackTasks: Array<() => Promise<unknown>> = [];
 
-    if (compExists) {
-      const compUpd = sanitizeCompanyPayload(local.company, uid, false);
-      delete compUpd.ownerId;
+  if (compExists) {
+    const compUpd = sanitizeCompanyPayload(local.company, uid, false);
+    delete compUpd.ownerId;
+    stage1Ops.push((batch) => {
+      batch.update(doc(db, 'companySettings', compId), compUpd);
+    });
+  } else {
+    stage1Ops.push((batch) => {
+      batch.set(doc(db, 'companySettings', compId), sanitizeCompanyPayload(local.company, uid, true));
+    });
+  }
+  stage1FallbackTasks.push(() =>
+    upsertDocSafely(
+      'companySettings',
+      compId,
+      uid,
+      compExists,
+      sanitizeCompanyPayload(local.company, uid, true),
+      sanitizeCompanyPayload(local.company, uid, false),
+    ),
+  );
+
+  const staticDefaultIds = new Set([
+    'type_biashara_mwezi',
+    'type_wiki_haraka',
+    'type_dharura',
+    'type_kilimo',
+  ]);
+  const seenLoanTypeIds = new Set<string>();
+
+  for (const lt of local.loanTypes) {
+    const targetLtId =
+      staticDefaultIds.has(lt.id) && !existingLoanTypeIds.has(lt.id)
+        ? `${lt.id}_${uid.slice(0, 8)}`
+        : lt.id;
+    if (!isValidFirestoreId(targetLtId) || seenLoanTypeIds.has(targetLtId)) continue;
+    seenLoanTypeIds.add(targetLtId);
+
+    const ltExists = existingLoanTypeIds.has(targetLtId);
+    const ltCreate = sanitizeLoanTypePayload(lt, uid, true);
+    const ltUpdate = sanitizeLoanTypePayload(lt, uid, false);
+    if (ltExists) {
+      const upd = { ...ltUpdate };
+      delete upd.ownerId;
       stage1Ops.push((batch) => {
-        batch.update(doc(db, 'companySettings', compId), compUpd);
+        batch.update(doc(db, 'loanTypes', targetLtId), upd);
       });
     } else {
       stage1Ops.push((batch) => {
-        batch.set(doc(db, 'companySettings', compId), sanitizeCompanyPayload(local.company, uid, true));
+        batch.set(doc(db, 'loanTypes', targetLtId), ltCreate);
       });
     }
+    stage1FallbackTasks.push(() =>
+      upsertDocSafely('loanTypes', targetLtId, uid, ltExists, ltCreate, ltUpdate),
+    );
+  }
 
-    const staticDefaultIds = new Set([
-      'type_biashara_mwezi',
-      'type_wiki_haraka',
-      'type_dharura',
-      'type_kilimo',
-    ]);
-
-    for (const lt of local.loanTypes) {
-      const targetLtId =
-        staticDefaultIds.has(lt.id) && !existingLoanTypeIds.has(lt.id)
-          ? `${lt.id}_${uid.slice(0, 8)}`
-          : lt.id;
-      if (existingLoanTypeIds.has(targetLtId)) {
-        const ltUpd = sanitizeLoanTypePayload(lt, uid, false);
-        delete ltUpd.ownerId;
-        stage1Ops.push((batch) => {
-          batch.update(doc(db, 'loanTypes', targetLtId), ltUpd);
-        });
-      } else {
-        stage1Ops.push((batch) => {
-          batch.set(doc(db, 'loanTypes', targetLtId), sanitizeLoanTypePayload(lt, uid, true));
-        });
-      }
+  const syncedCustomerIds = new Set<string>(existingCustomerIds);
+  let customersSynced = 0;
+  const seenCustomerIds = new Set<string>();
+  for (const c of local.customers) {
+    if (!isValidFirestoreId(c.id) || seenCustomerIds.has(c.id)) continue;
+    seenCustomerIds.add(c.id);
+    const cExists = existingCustomerIds.has(c.id);
+    const cCreate = sanitizeCustomerPayload(c, uid, true);
+    const cUpdate = sanitizeCustomerPayload(c, uid, false);
+    if (cExists) {
+      const upd = { ...cUpdate };
+      delete upd.ownerId;
+      stage1Ops.push((batch) => {
+        batch.update(doc(db, 'customers', c.id), upd);
+      });
+    } else {
+      stage1Ops.push((batch) => {
+        batch.set(doc(db, 'customers', c.id), cCreate);
+      });
     }
-
-    const syncedCustomerIds = new Set<string>(existingCustomerIds);
-    let customersSynced = 0;
-    for (const c of local.customers) {
-      if (existingCustomerIds.has(c.id)) {
-        const custUpd = sanitizeCustomerPayload(c, uid, false);
-        delete custUpd.ownerId;
-        stage1Ops.push((batch) => {
-          batch.update(doc(db, 'customers', c.id), custUpd);
-        });
-      } else {
-        stage1Ops.push((batch) => {
-          batch.set(doc(db, 'customers', c.id), sanitizeCustomerPayload(c, uid, true));
-        });
-      }
-      syncedCustomerIds.add(c.id);
-      customersSynced += 1;
-    }
-
-    for (const s of local.staffAccounts || []) {
-      if (existingStaffIds.has(s.id)) {
-        const staffUpd = sanitizeStaffAccountPayload(s, uid, false);
-        delete staffUpd.ownerId;
-        stage1Ops.push((batch) => {
-          batch.update(doc(db, 'staffAccounts', s.id), staffUpd);
-        });
-      } else {
-        stage1Ops.push((batch) => {
-          batch.set(doc(db, 'staffAccounts', s.id), sanitizeStaffAccountPayload(s, uid, true));
-        });
-      }
-    }
-
-    for (const t of local.tasks || []) {
-      if (existingTaskIds.has(t.id)) {
-        const taskUpd = sanitizeDailyTaskPayload(t, uid, false);
-        delete taskUpd.ownerId;
-        stage1Ops.push((batch) => {
-          batch.update(doc(db, 'tasks', t.id), taskUpd);
-        });
-      } else {
-        stage1Ops.push((batch) => {
-          batch.set(doc(db, 'tasks', t.id), sanitizeDailyTaskPayload(t, uid, true));
-        });
-      }
-    }
-
-    if (stage1Ops.length > 0) {
-      await commitBatchedOps(stage1Ops);
-    }
-    console.info('[Firestore Sync Stage 1 Committed]', {
-      databaseId: conn.databaseId,
-      customersSynced,
-      stage1OpsCount: stage1Ops.length,
+    stage1FallbackTasks.push(async () => {
+      const res = await upsertDocSafely('customers', c.id, uid, cExists, cCreate, cUpdate);
+      if (res === 'skipped') syncedCustomerIds.delete(c.id);
+      return res;
     });
+    syncedCustomerIds.add(c.id);
+    customersSynced += 1;
+  }
 
-    // Stage 2: Loans (requires customers to already exist in Firestore)
-    const stage2Ops: Array<(batch: WriteBatch) => void> = [];
-    const syncedLoanIds = new Set<string>(existingLoansMap.keys());
-    let loansSynced = 0;
+  const seenStaffIds = new Set<string>();
+  for (const s of local.staffAccounts || []) {
+    if (!isValidFirestoreId(s.id) || seenStaffIds.has(s.id)) continue;
+    seenStaffIds.add(s.id);
+    const sExists = existingStaffIds.has(s.id);
+    const sCreate = sanitizeStaffAccountPayload(s, uid, true);
+    const sUpdate = sanitizeStaffAccountPayload(s, uid, false);
+    if (sExists) {
+      const upd = { ...sUpdate };
+      delete upd.ownerId;
+      stage1Ops.push((batch) => {
+        batch.update(doc(db, 'staffAccounts', s.id), upd);
+      });
+    } else {
+      stage1Ops.push((batch) => {
+        batch.set(doc(db, 'staffAccounts', s.id), sCreate);
+      });
+    }
+    stage1FallbackTasks.push(() =>
+      upsertDocSafely('staffAccounts', s.id, uid, sExists, sCreate, sUpdate),
+    );
+  }
 
-    for (const l of local.loans) {
-      if (!syncedCustomerIds.has(l.customerId)) {
-        console.warn('[Firestore Sync Warning] Loan skipped because customerId missing:', {
-          loanId: l.id,
-          customerId: l.customerId,
-        });
-        continue;
+  const seenTaskIds = new Set<string>();
+  for (const t of local.tasks || []) {
+    if (!isValidFirestoreId(t.id) || seenTaskIds.has(t.id)) continue;
+    seenTaskIds.add(t.id);
+    const tExists = existingTaskIds.has(t.id);
+    const tCreate = sanitizeDailyTaskPayload(t, uid, true);
+    const tUpdate = sanitizeDailyTaskPayload(t, uid, false);
+    if (tExists) {
+      const upd = { ...tUpdate };
+      delete upd.ownerId;
+      stage1Ops.push((batch) => {
+        batch.update(doc(db, 'tasks', t.id), upd);
+      });
+    } else {
+      stage1Ops.push((batch) => {
+        batch.set(doc(db, 'tasks', t.id), tCreate);
+      });
+    }
+    stage1FallbackTasks.push(() =>
+      upsertDocSafely('tasks', t.id, uid, tExists, tCreate, tUpdate),
+    );
+  }
+
+  if (stage1Ops.length > 0) {
+    try {
+      await commitBatchedOps(stage1Ops);
+    } catch (stage1Err) {
+      console.warn('[Firestore Sync Stage 1 Batch Fallback]', stage1Err);
+      for (const task of stage1FallbackTasks) {
+        await task();
       }
+    }
+  }
+  console.info('[Firestore Sync Stage 1 Committed]', {
+    databaseId: conn.databaseId,
+    customersSynced,
+    stage1OpsCount: stage1Ops.length,
+  });
 
-      const existingLoan = existingLoansMap.get(l.id);
-      if (!existingLoan) {
+  // Stage 2: Loans (requires customers to already exist in Firestore)
+  const stage2Ops: Array<(batch: WriteBatch) => void> = [];
+  const stage2FallbackTasks: Array<() => Promise<unknown>> = [];
+  const syncedLoanIds = new Set<string>(existingLoansMap.keys());
+  let loansSynced = 0;
+
+  for (const l of local.loans) {
+    if (!isValidFirestoreId(l.id) || !isValidFirestoreId(l.customerId)) continue;
+    if (!syncedCustomerIds.has(l.customerId)) {
+      console.warn('[Firestore Sync Warning] Loan skipped because customerId missing:', {
+        loanId: l.id,
+        customerId: l.customerId,
+      });
+      continue;
+    }
+
+    const existingLoan = existingLoansMap.get(l.id);
+    if (!existingLoan) {
+      const lCreate = sanitizeLoanPayload(l, uid, true);
+      const lUpdate = sanitizeLoanPayload(l, uid, false);
+      stage2Ops.push((batch) => {
+        batch.set(doc(db, 'loans', l.id), lCreate);
+      });
+      stage2FallbackTasks.push(async () => {
+        const res = await upsertDocSafely('loans', l.id, uid, false, lCreate, lUpdate);
+        if (res === 'skipped') syncedLoanIds.delete(l.id);
+        return res;
+      });
+      loansSynced += 1;
+      syncedLoanIds.add(l.id);
+    } else if (existingLoan.status !== 'completed') {
+      const localPaidTotal =
+        (l.totalPaidPrincipal || 0) + (l.totalPaidInterest || 0) + (l.totalPaidPenalty || 0);
+      const cloudPaidTotal =
+        (existingLoan.totalPaidPrincipal || 0) +
+        (existingLoan.totalPaidInterest || 0) +
+        (existingLoan.totalPaidPenalty || 0);
+
+      if (localPaidTotal > cloudPaidTotal || l.status !== existingLoan.status) {
+        const upd = {
+          totalPaidPrincipal: Math.max(0, Math.round(safeFiniteNonNeg(l.totalPaidPrincipal, 0))),
+          totalPaidInterest: Math.max(0, Math.round(safeFiniteNonNeg(l.totalPaidInterest, 0))),
+          totalPaidPenalty: Math.max(0, Math.round(safeFiniteNonNeg(l.totalPaidPenalty, 0))),
+          status: ['active', 'completed', 'overdue'].includes(l.status) ? l.status : 'active',
+          updatedAt: serverTimestamp(),
+        };
         stage2Ops.push((batch) => {
-          batch.set(doc(db, 'loans', l.id), sanitizeLoanPayload(l, uid, true));
+          batch.update(doc(db, 'loans', l.id), upd);
         });
+        stage2FallbackTasks.push(() =>
+          upsertDocSafely('loans', l.id, uid, true, sanitizeLoanPayload(l, uid, true), upd),
+        );
         loansSynced += 1;
-      } else if (existingLoan.status !== 'completed') {
-        const localPaidTotal =
-          (l.totalPaidPrincipal || 0) + (l.totalPaidInterest || 0) + (l.totalPaidPenalty || 0);
-        const cloudPaidTotal =
-          (existingLoan.totalPaidPrincipal || 0) +
-          (existingLoan.totalPaidInterest || 0) +
-          (existingLoan.totalPaidPenalty || 0);
-
-        if (localPaidTotal > cloudPaidTotal || l.status !== existingLoan.status) {
-          stage2Ops.push((batch) => {
-            batch.update(doc(db, 'loans', l.id), {
-              totalPaidPrincipal: Math.max(0, Math.round(l.totalPaidPrincipal || 0)),
-              totalPaidInterest: Math.max(0, Math.round(l.totalPaidInterest || 0)),
-              totalPaidPenalty: Math.max(0, Math.round(l.totalPaidPenalty || 0)),
-              status: ['active', 'completed', 'overdue'].includes(l.status) ? l.status : 'active',
-              updatedAt: serverTimestamp(),
-            });
-          });
-          loansSynced += 1;
-        } else if ((l.penaltyApplied || 0) > (existingLoan.penaltyApplied || 0)) {
-          stage2Ops.push((batch) => {
-            batch.update(doc(db, 'loans', l.id), {
-              penaltyApplied: Math.max(0, Math.round(l.penaltyApplied || 0)),
-              totalDue: Math.max(1, Math.round(l.totalDue || 1)),
-              status: ['active', 'completed', 'overdue'].includes(l.status) ? l.status : 'overdue',
-              notes: clampStr(l.notes, 400),
-              updatedAt: serverTimestamp(),
-            });
-          });
-          loansSynced += 1;
-        }
+      } else if ((l.penaltyApplied || 0) > (existingLoan.penaltyApplied || 0)) {
+        const upd = {
+          penaltyApplied: Math.max(0, Math.round(safeFiniteNonNeg(l.penaltyApplied, 0))),
+          totalDue: Math.max(1, Math.round(safeFiniteNonNeg(l.totalDue, 1))),
+          status: ['active', 'completed', 'overdue'].includes(l.status) ? l.status : 'overdue',
+          notes: clampStr(l.notes, 400),
+          updatedAt: serverTimestamp(),
+        };
+        stage2Ops.push((batch) => {
+          batch.update(doc(db, 'loans', l.id), upd);
+        });
+        stage2FallbackTasks.push(() =>
+          upsertDocSafely('loans', l.id, uid, true, sanitizeLoanPayload(l, uid, true), upd),
+        );
+        loansSynced += 1;
       }
       syncedLoanIds.add(l.id);
+    } else {
+      syncedLoanIds.add(l.id);
     }
+  }
 
-    if (stage2Ops.length > 0) {
+  if (stage2Ops.length > 0) {
+    try {
       await commitBatchedOps(stage2Ops);
-    }
-    console.info('[Firestore Sync Stage 2 Committed]', {
-      databaseId: conn.databaseId,
-      loansSynced,
-      stage2OpsCount: stage2Ops.length,
-    });
-
-    // Stage 3: Child immutable records (repayments, messageLogs, bankDebitTransactions)
-    const stage3Ops: Array<(batch: WriteBatch) => void> = [];
-    let repaymentsSynced = 0;
-    let messageLogsSynced = 0;
-    let bankDebitsSynced = 0;
-
-    for (const r of local.repayments) {
-      if (existingRepaymentIds.has(r.id)) continue;
-      if (!syncedLoanIds.has(r.loanId) || !syncedCustomerIds.has(r.customerId)) continue;
-      stage3Ops.push((batch) => {
-        batch.set(doc(db, 'repayments', r.id), sanitizeRepaymentPayload(r, uid));
-      });
-      repaymentsSynced += 1;
-    }
-    for (const m of local.messageLogs) {
-      if (existingMessageIds.has(m.id)) continue;
-      if (!syncedCustomerIds.has(m.customerId)) continue;
-      stage3Ops.push((batch) => {
-        batch.set(doc(db, 'messageLogs', m.id), sanitizeMessageLogPayload(m, uid));
-      });
-      messageLogsSynced += 1;
-    }
-    for (const tx of local.bankDebitTransactions || []) {
-      if (existingBankDebitIds.has(tx.id)) continue;
-      if (!syncedLoanIds.has(tx.loanId) || !syncedCustomerIds.has(tx.customerId)) continue;
-      stage3Ops.push((batch) => {
-        batch.set(doc(db, 'bankDebitTransactions', tx.id), sanitizeBankDebitPayload(tx, uid));
-      });
-      bankDebitsSynced += 1;
-    }
-    if (stage3Ops.length > 0) {
-      await commitBatchedOps(stage3Ops);
-    }
-    console.info('[Firestore Sync Stage 3 Committed]', {
-      databaseId: conn.databaseId,
-      repaymentsSynced,
-      messageLogsSynced,
-      bankDebitsSynced,
-    });
-
-    // Stage 4: Pending online applications (best-effort, non-blocking for duplicates)
-    for (const app of local.loanApplications || []) {
-      if (app.status !== 'pending') continue;
-      try {
-        const existingApp = await getDoc(doc(db, 'loanApplications', app.id));
-        if (!existingApp.exists()) {
-          await setDoc(
-            doc(db, 'loanApplications', app.id),
-            sanitizeLoanApplicationPayload(app, 'public_portal', true),
-          );
-        }
-      } catch {
-        // Ignore if application already exists in portal or rule rejects duplicate
+    } catch (stage2Err) {
+      console.warn('[Firestore Sync Stage 2 Batch Fallback]', stage2Err);
+      for (const task of stage2FallbackTasks) {
+        await task();
       }
     }
-
-    const summary: CloudSyncSummary = {
-      customersSynced,
-      loansSynced,
-      repaymentsSynced,
-      messageLogsSynced,
-      bankDebitsSynced,
-      databaseId: conn.databaseId,
-      syncedAt: new Date().toISOString(),
-    };
-    console.info('[Firestore Sync Complete]', summary);
-    return summary;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'batch_migration');
   }
+  console.info('[Firestore Sync Stage 2 Committed]', {
+    databaseId: conn.databaseId,
+    loansSynced,
+    stage2OpsCount: stage2Ops.length,
+  });
+
+  // Stage 3: Child immutable records (repayments, messageLogs, bankDebitTransactions)
+  const stage3Ops: Array<(batch: WriteBatch) => void> = [];
+  const stage3FallbackTasks: Array<() => Promise<unknown>> = [];
+  let repaymentsSynced = 0;
+  let messageLogsSynced = 0;
+  let bankDebitsSynced = 0;
+
+  for (const r of local.repayments) {
+    if (existingRepaymentIds.has(r.id)) continue;
+    if (
+      !isValidFirestoreId(r.id) ||
+      !isValidFirestoreId(r.loanId) ||
+      !isValidFirestoreId(r.customerId)
+    ) {
+      continue;
+    }
+    if (!syncedLoanIds.has(r.loanId) || !syncedCustomerIds.has(r.customerId)) continue;
+    const payload = sanitizeRepaymentPayload(r, uid);
+    stage3Ops.push((batch) => {
+      batch.set(doc(db, 'repayments', r.id), payload);
+    });
+    stage3FallbackTasks.push(() => createImmutableDocSafely('repayments', r.id, payload));
+    repaymentsSynced += 1;
+  }
+  for (const m of local.messageLogs) {
+    if (existingMessageIds.has(m.id)) continue;
+    if (!isValidFirestoreId(m.id) || !isValidFirestoreId(m.customerId)) continue;
+    if (!syncedCustomerIds.has(m.customerId)) continue;
+    const payload = sanitizeMessageLogPayload(m, uid);
+    stage3Ops.push((batch) => {
+      batch.set(doc(db, 'messageLogs', m.id), payload);
+    });
+    stage3FallbackTasks.push(() => createImmutableDocSafely('messageLogs', m.id, payload));
+    messageLogsSynced += 1;
+  }
+  for (const tx of local.bankDebitTransactions || []) {
+    if (existingBankDebitIds.has(tx.id)) continue;
+    if (
+      !isValidFirestoreId(tx.id) ||
+      !isValidFirestoreId(tx.loanId) ||
+      !isValidFirestoreId(tx.customerId)
+    ) {
+      continue;
+    }
+    if (!syncedLoanIds.has(tx.loanId) || !syncedCustomerIds.has(tx.customerId)) continue;
+    const payload = sanitizeBankDebitPayload(tx, uid);
+    stage3Ops.push((batch) => {
+      batch.set(doc(db, 'bankDebitTransactions', tx.id), payload);
+    });
+    stage3FallbackTasks.push(() =>
+      createImmutableDocSafely('bankDebitTransactions', tx.id, payload),
+    );
+    bankDebitsSynced += 1;
+  }
+  if (stage3Ops.length > 0) {
+    try {
+      await commitBatchedOps(stage3Ops);
+    } catch (stage3Err) {
+      console.warn('[Firestore Sync Stage 3 Batch Fallback]', stage3Err);
+      for (const task of stage3FallbackTasks) {
+        await task();
+      }
+    }
+  }
+  console.info('[Firestore Sync Stage 3 Committed]', {
+    databaseId: conn.databaseId,
+    repaymentsSynced,
+    messageLogsSynced,
+    bankDebitsSynced,
+  });
+
+  // Stage 4: Pending online applications (best-effort, non-blocking for duplicates)
+  for (const app of local.loanApplications || []) {
+    if (app.status !== 'pending' || !isValidFirestoreId(app.id)) continue;
+    try {
+      const existingApp = await getDoc(doc(db, 'loanApplications', app.id));
+      if (!existingApp.exists()) {
+        await setDoc(
+          doc(db, 'loanApplications', app.id),
+          sanitizeLoanApplicationPayload(app, 'public_portal', true),
+        );
+      }
+    } catch {
+      // Ignore if application already exists in portal or rule rejects duplicate
+    }
+  }
+
+  const summary: CloudSyncSummary = {
+    customersSynced,
+    loansSynced,
+    repaymentsSynced,
+    messageLogsSynced,
+    bankDebitsSynced,
+    databaseId: conn.databaseId,
+    syncedAt: new Date().toISOString(),
+  };
+  console.info('[Firestore Sync Complete]', summary);
+  return summary;
 }
 
 export async function firestoreCreateCustomerAndLoan(
@@ -1169,6 +1403,8 @@ export async function firestoreDeleteCustomerCascade(
   repaymentIds: string[],
   messageLogIds: string[],
   bankDebitIds: string[] = [],
+  taskIds: string[] = [],
+  applicationIds: string[] = [],
 ): Promise<void> {
   try {
     const ops: Array<(batch: WriteBatch) => void> = [];
@@ -1177,6 +1413,12 @@ export async function firestoreDeleteCustomerCascade(
     }
     for (const tid of bankDebitIds) {
       ops.push((batch) => batch.delete(doc(db, 'bankDebitTransactions', tid)));
+    }
+    for (const taskId of taskIds) {
+      ops.push((batch) => batch.delete(doc(db, 'tasks', taskId)));
+    }
+    for (const appId of applicationIds) {
+      ops.push((batch) => batch.delete(doc(db, 'loanApplications', appId)));
     }
     for (const lid of loanIds) {
       ops.push((batch) => batch.delete(doc(db, 'loans', lid)));

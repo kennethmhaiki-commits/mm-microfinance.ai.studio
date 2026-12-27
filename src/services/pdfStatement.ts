@@ -798,7 +798,7 @@ export async function downloadAllCustomersReportPdf({
         'Jina la Mteja',
         'Simu & Anuani',
         'Mdhamini & Dhamana',
-        'Mikopo',
+        'Mikopo & Muda',
         'Jumla ya Mkopo',
         'Aliyolipa',
         'Anachodaiwa',
@@ -810,7 +810,9 @@ export async function downloadAllCustomersReportPdf({
       row.customer.fullName,
       `${row.customer.phone}\n${row.customer.street}, ${row.customer.district}`,
       `${row.customer.witnessName} (${row.customer.witnessPhone})\nDhamana: ${row.customer.collateral || '-'}`,
-      String(row.loans.length),
+      row.loans.length === 0
+        ? '0'
+        : `${row.loans.length}\n${row.loans.map((l) => `${formatDateSW(l.startDate)} - ${formatDateSW(l.endDate)}`).join('\n')}`,
       formatTZS(row.totalLoaned),
       formatTZS(row.totalPaid),
       formatTZS(row.totalRemaining),

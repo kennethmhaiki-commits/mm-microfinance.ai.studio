@@ -12,9 +12,12 @@ import {
   todayISO,
 } from '../utils/finance';
 
+import type { CapitalSummary } from '../utils/capital';
+
 interface RepayModalProps {
   loan: Loan | null;
   customer: Customer | undefined;
+  capitalSummary?: CapitalSummary;
   onClose: () => void;
   onSubmit: (payload: {
     loan: Loan;
@@ -37,6 +40,7 @@ interface RepayModalProps {
 export const RepayModal: React.FC<RepayModalProps> = ({
   loan,
   customer,
+  capitalSummary,
   onClose,
   onSubmit,
 }) => {
@@ -350,6 +354,21 @@ export const RepayModal: React.FC<RepayModalProps> = ({
                 {formatTZS(Math.max(0, remaining - numericAmount))}
               </span>
             </div>
+            {capitalSummary && (() => {
+              const addedToCapital =
+                (capitalSummary.settings.includePrincipalRecovered ? split.principalPortion : 0) +
+                (capitalSummary.settings.includeInterestEarned
+                  ? split.interestPortion + split.penaltyPortion
+                  : 0);
+              return addedToCapital > 0 ? (
+                <div className="flex justify-between text-emerald-800 font-medium">
+                  <span>Ongezeko la Mtaji (Rejesho)</span>
+                  <span className="font-mono-num">
+                    +{formatTZS(addedToCapital)} → {formatTZS(capitalSummary.availableCapital + addedToCapital)}
+                  </span>
+                </div>
+              ) : null;
+            })()}
           </div>
 
           <div>

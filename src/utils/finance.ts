@@ -1286,6 +1286,8 @@ export function buildLoanProcessingMessage(
 export interface CustomerCsvRow {
   customer: Customer;
   loansCount: number;
+  latestStartDate?: string;
+  latestEndDate?: string;
   totalLoaned: number;
   totalPaid: number;
   totalRemaining: number;
@@ -1318,6 +1320,8 @@ export function downloadCustomersCsv(rows: CustomerCsvRow[], companyName: string
     'Mtumishi wa Serikali',
     'Check Number',
     'Idadi ya Mikopo',
+    'Tarehe ya Kuanza Mkopo',
+    'Tarehe ya Mwisho wa Mkopo',
     'Jumla ya Mkopo (TZS)',
     'Kiasi Alicholipa (TZS)',
     'Salio Anachodaiwa (TZS)',
@@ -1346,6 +1350,8 @@ export function downloadCustomersCsv(rows: CustomerCsvRow[], companyName: string
         row.customer.isGovernmentEmployee ? 'Ndiyo' : 'Hapana',
         row.customer.checkNumber || '',
         row.loansCount,
+        row.latestStartDate ? formatDateSW(row.latestStartDate) : '-',
+        row.latestEndDate ? formatDateSW(row.latestEndDate) : '-',
         Math.round(row.totalLoaned),
         Math.round(row.totalPaid),
         Math.round(row.totalRemaining),

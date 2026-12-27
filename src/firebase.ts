@@ -11,7 +11,11 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 15,
+    },
+    ignoreUndefinedProperties: true,
   },
   FIRESTORE_DATABASE_ID,
 );
@@ -130,6 +134,21 @@ export async function verifyFirestoreConnection(contextLabel: string): Promise<{
   checkedAt: string;
 }> {
   const checkedAt = new Date().toISOString();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.warn('[Firestore Connection Pending]', {
+      context: contextLabel,
+      projectId: firebaseConfig.projectId,
+      databaseId: FIRESTORE_DATABASE_ID,
+      error: 'Browser is currently offline.',
+      checkedAt,
+    });
+    return {
+      connected: false,
+      databaseId: FIRESTORE_DATABASE_ID,
+      projectId: firebaseConfig.projectId,
+      checkedAt,
+    };
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     console.info('[Firestore Connection Confirmed]', {
@@ -169,7 +188,12 @@ export async function verifyFirestoreConnection(contextLabel: string): Promise<{
       msg.includes('network') ||
       msg.includes('did not respond');
 
-    if (isOfflineErr && contextLabel === 'app_boot') {
+    if (
+      isOfflineErr &&
+      (contextLabel === 'app_boot' ||
+        contextLabel === 'app_boot_retry' ||
+        contextLabel === 'network_restored')
+    ) {
       console.warn('[Firestore Connection Pending]', {
         context: contextLabel,
         projectId: firebaseConfig.projectId,
@@ -196,12 +220,23 @@ export async function verifyFirestoreConnection(contextLabel: string): Promise<{
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof window === 'undefined') return;
   const result = await verifyFirestoreConnection('app_boot');
   if (!result.connected) {
-    // One delayed retry after long-polling fallback initializes
-    window.setTimeout(() => {
-      void verifyFirestoreConnection('app_boot_retry');
-    }, 3500);
+    const onOnline = () => {
+      window.removeEventListener('online', onOnline);
+      void verifyFirestoreConnection('network_restored');
+    };
+    window.addEventListener('online', onOnline, { once: true });
+    if (navigator.onLine !== false) {
+      window.setTimeout(() => {
+        void verifyFirestoreConnection('app_boot_retry').then((retry) => {
+          if (retry.connected) {
+            window.removeEventListener('online', onOnline);
+          }
+        });
+      }, 5000);
+    }
   }
 }
 

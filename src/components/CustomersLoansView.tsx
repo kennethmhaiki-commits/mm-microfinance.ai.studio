@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -337,7 +338,9 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
   const customerSummaries = useMemo(() => {
     return customers
       .map((cust) => {
-        const custLoans = loans.filter((l) => l.customerId === cust.id);
+        const custLoans = loans
+          .filter((l) => l.customerId === cust.id)
+          .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
         const totalLoaned = custLoans.reduce((s, l) => s + l.totalDue, 0);
         const totalPaid = custLoans.reduce((s, l) => s + getLoanPaidTotal(l), 0);
         const totalRemaining = custLoans.reduce((s, l) => s + getLoanRemainingBalance(l), 0);
@@ -397,15 +400,20 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
             disabled={customers.length === 0}
             onClick={() => {
               const allRows = customers.map((cust) => {
-                const custLoans = loans.filter((l) => l.customerId === cust.id);
+                const custLoans = loans
+                  .filter((l) => l.customerId === cust.id)
+                  .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
                 const totalLoaned = custLoans.reduce((s, l) => s + l.totalDue, 0);
                 const totalPaid = custLoans.reduce((s, l) => s + getLoanPaidTotal(l), 0);
                 const totalRemaining = custLoans.reduce((s, l) => s + getLoanRemainingBalance(l), 0);
                 const allCompleted =
                   custLoans.length > 0 && custLoans.every((l) => l.status === 'completed');
+                const latestLoan = custLoans[0];
                 return {
                   customer: cust,
                   loansCount: custLoans.length,
+                  latestStartDate: latestLoan?.startDate || '',
+                  latestEndDate: latestLoan?.endDate || '',
                   totalLoaned,
                   totalPaid,
                   totalRemaining,
@@ -1030,6 +1038,7 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
               <thead className="bg-slate-100 text-xs font-semibold text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="text-left px-5 py-3">Mteja & Mdhamini</th>
+                  <th className="text-left px-5 py-3 whitespace-nowrap">Tarehe ya Mkopo</th>
                   <th className="text-left px-5 py-3">Mtaa / Dhamana</th>
                   <th className="text-right px-5 py-3">Jumla ya Mkopo</th>
                   <th className="text-right px-5 py-3">Aliyolipa</th>
@@ -1048,6 +1057,14 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                       <div className="text-xs text-slate-600 font-mono-num">
                         {row.customer.phone} · Shahidi: {row.customer.witnessName}
                       </div>
+                      {row.latestLoan && (
+                        <div className="md:hidden mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-mono-num font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200">
+                          <Calendar className="w-3 h-3 shrink-0 text-emerald-700" />
+                          <span>
+                            {formatDateSW(row.latestLoan.startDate)} → {formatDateSW(row.latestLoan.endDate)}
+                          </span>
+                        </div>
+                      )}
                       {row.customer.email && (
                         <div className="text-xs text-slate-600 mt-0.5">
                           {row.customer.email}
@@ -1059,6 +1076,62 @@ export const CustomersLoansView: React.FC<CustomersLoansViewProps> = ({
                         hasAttachment={isSafeAttachmentDataUrl(row.customer.idAttachmentDataUrl)}
                         onPreview={() => setIdPreviewCustomer(row.customer)}
                       />
+                    </td>
+                    <td className="px-5 py-3.5 text-xs whitespace-nowrap">
+                      {row.loans.length === 0 ? (
+                        <span className="text-slate-400">Hana mkopo</span>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {row.loans.map((loan, loanIdx) => {
+                            const isCompleted = loan.status === 'completed';
+                            const isOverdue = !isCompleted && loan.endDate < todayISO();
+                            return (
+                              <div
+                                key={loan.id}
+                                className={`rounded-md px-2.5 py-1.5 border ${
+                                  isOverdue
+                                    ? 'bg-red-50 border-red-200 text-red-900'
+                                    : isCompleted
+                                      ? 'bg-slate-50 border-slate-200 text-slate-600'
+                                      : 'bg-emerald-50/80 border-emerald-200 text-slate-900'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 font-mono-num">
+                                  <Calendar
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isOverdue
+                                        ? 'text-red-600'
+                                        : isCompleted
+                                          ? 'text-slate-400'
+                                          : 'text-emerald-700'
+                                    }`}
+                                  />
+                                  <span className="text-[11px] font-medium text-slate-600">Kuanza:</span>
+                                  <span className="font-semibold">{formatDateSW(loan.startDate)}</span>
+                                </div>
+                                <div className="pl-5 font-mono-num mt-0.5">
+                                  <span className="text-[11px] font-medium text-slate-600">Mwisho: </span>
+                                  <span className={`font-bold ${isOverdue ? 'text-red-800' : 'text-slate-900'}`}>
+                                    {formatDateSW(loan.endDate)}
+                                  </span>
+                                </div>
+                                {(row.loans.length > 1 || isOverdue) && (
+                                  <div className="pl-5 text-[10px] mt-0.5 flex items-center gap-1.5">
+                                    {row.loans.length > 1 && (
+                                      <span className="font-medium text-slate-500">
+                                        {loan.loanTypeName || `Mkopo ${row.loans.length - loanIdx}`}
+                                      </span>
+                                    )}
+                                    {isOverdue && (
+                                      <span className="font-bold text-red-700">Umepita muda</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-slate-700">
                       <div>

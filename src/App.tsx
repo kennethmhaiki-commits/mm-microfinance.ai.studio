@@ -100,6 +100,7 @@ import {
   processCompanyLogoFile,
 } from './utils/companyLogo';
 import {
+  deleteCustomerFromCloudSql,
   deleteRepaymentFromCloudSql,
   ensureCloudSqlUserRegistered,
   fetchSnapshotFromCloudSql,
@@ -1152,17 +1153,23 @@ export default function App() {
       throw new Error('Tafadhali weka nenosiri (password) la Msimamizi Mkuu (Admin) ili kufuta mteja.');
     }
     await verifyAdminPasswordOnServer(adminPassword, 'delete_customer');
+    const targetCustomer = customers.find((c) => c.id === customerId);
     const loanIds = loans.filter((l) => l.customerId === customerId).map((l) => l.id);
     const repaymentIds = repayments
-      .filter((r) => r.customerId === customerId)
+      .filter((r) => r.customerId === customerId || loanIds.includes(r.loanId))
       .map((r) => r.id);
     const messageLogIds = messageLogs
       .filter((m) => m.customerId === customerId)
       .map((m) => m.id);
     const bankDebitIds = bankDebitTransactions
-      .filter((t) => t.customerId === customerId)
+      .filter((t) => t.customerId === customerId || loanIds.includes(t.loanId))
       .map((t) => t.id);
+    const taskIds = tasks.filter((t) => t.customerId === customerId).map((t) => t.id);
+    const applicationIds = loanApplications
+      .filter((a) => Boolean(a.approvedLoanId) && loanIds.includes(a.approvedLoanId!))
+      .map((a) => a.id);
 
+    let firestoreDeleted = false;
     if (isCloudReady && cloudUser) {
       await firestoreDeleteCustomerCascade(
         customerId,
@@ -1170,13 +1177,49 @@ export default function App() {
         repaymentIds,
         messageLogIds,
         bankDebitIds,
+        taskIds,
+        applicationIds,
       );
+      firestoreDeleted = true;
     }
-    setRepayments((prev) => prev.filter((r) => r.customerId !== customerId));
-    setBankDebitTransactions((prev) => prev.filter((t) => t.customerId !== customerId));
+
+    const sqlDeleted = await deleteCustomerFromCloudSql(customerId, loanIds);
+
+    setRepayments((prev) =>
+      prev.filter((r) => r.customerId !== customerId && !loanIds.includes(r.loanId)),
+    );
+    setBankDebitTransactions((prev) =>
+      prev.filter((t) => t.customerId !== customerId && !loanIds.includes(t.loanId)),
+    );
     setLoans((prev) => prev.filter((l) => l.customerId !== customerId));
     setMessageLogs((prev) => prev.filter((m) => m.customerId !== customerId));
+    if (taskIds.length > 0) {
+      setTasks((prev) => prev.filter((t) => t.customerId !== customerId));
+    }
+    if (applicationIds.length > 0) {
+      const appIdSet = new Set(applicationIds);
+      setLoanApplications((prev) => prev.filter((a) => !appIdSet.has(a.id)));
+    }
     setCustomers((prev) => prev.filter((c) => c.id !== customerId));
+
+    const label = targetCustomer?.fullName ? `"${targetCustomer.fullName}"` : 'Mteja';
+    if (firestoreDeleted && sqlDeleted) {
+      setSyncNotice(
+        `Taarifa zote za ${label} zimefutwa kwenye mfumo na kwenye mawingu (Firestore na Cloud SQL).`,
+      );
+    } else if (firestoreDeleted) {
+      setSyncNotice(
+        `Taarifa zote za ${label} zimefutwa kwenye mfumo na Firestore.`,
+      );
+    } else if (sqlDeleted) {
+      setSyncNotice(
+        `Taarifa zote za ${label} zimefutwa kwenye mfumo na Cloud SQL.`,
+      );
+    } else {
+      setSyncNotice(
+        `Taarifa za ${label} zimefutwa kwenye mfumo wa hapa (offline).`,
+      );
+    }
   };
 
   const handleRecordRepayment = async (payload: {
@@ -1258,6 +1301,18 @@ export default function App() {
 
     setRepayModalLoan(null);
     setActiveReceipt(newRepayment);
+
+    const addedToCapital =
+      (capitalStore.settings.includePrincipalRecovered ? split.principalPortion : 0) +
+      (capitalStore.settings.includeInterestEarned
+        ? split.interestPortion + split.penaltyPortion
+        : 0);
+    if (addedToCapital > 0) {
+      const nextAvailable = capitalSummary.availableCapital + addedToCapital;
+      setSyncNotice(
+        `Rejesho la ${formatTZS(amount)} limehifadhiwa na kuongeza mtaji wa mikopo (+${formatTZS(addedToCapital)}). Mtaji uliopo sasa: ${formatTZS(nextAvailable)}.`,
+      );
+    }
 
     const targetCustomer = customers.find((c) => c.id === loan.customerId);
     if (targetCustomer) {
@@ -3225,6 +3280,7 @@ export default function App() {
         <RepayModal
           loan={repayModalLoan}
           customer={customers.find((c) => c.id === repayModalLoan.customerId)}
+          capitalSummary={capitalSummary}
           onClose={() => setRepayModalLoan(null)}
           onSubmit={handleRecordRepayment}
         />

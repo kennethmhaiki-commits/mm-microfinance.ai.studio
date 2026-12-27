@@ -14,6 +14,7 @@ import { staffAccounts as staffAccountsTable } from './src/db/schema.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { getOrCreateUser } from './src/db/users.ts';
 import {
+  deleteCustomerFromSql,
   deleteRepaymentFromSql,
   getPublicCompanyBrandingFromSql,
   getUserSnapshotFromSql,
@@ -1004,6 +1005,46 @@ async function startServer() {
       } catch (error) {
         console.error('Failed to delete repayment from Cloud SQL:', error);
         res.status(500).json({ ok: false, error: 'Failed to delete repayment from database.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/sql/customers/:customerId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const uid = req.user?.uid;
+        if (!uid) {
+          res.status(401).json({ ok: false, error: 'Unauthorized' });
+          return;
+        }
+        const customerId = String(req.params.customerId || '').trim();
+        if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(customerId)) {
+          res.status(400).json({ ok: false, error: 'Kitambulisho cha mteja si sahihi.' });
+          return;
+        }
+        const rawLoanIds = Array.isArray((req.body as { loanIds?: unknown } | undefined)?.loanIds)
+          ? ((req.body as { loanIds: unknown[] }).loanIds)
+          : [];
+        const loanIds = rawLoanIds
+          .map((id) => String(id || '').trim())
+          .filter((id) => /^[a-zA-Z0-9_\-]{1,128}$/.test(id))
+          .slice(0, 500);
+        const user = await getOrCreateUser(
+          uid,
+          req.user?.email || '',
+          typeof req.user?.name === 'string' ? req.user.name : '',
+        );
+        const result = await deleteCustomerFromSql(user.id, customerId, loanIds);
+        res.json({
+          ok: true,
+          deleted: result.deleted,
+          deletedLoanCount: result.deletedLoanCount,
+        });
+      } catch (error) {
+        console.error('Failed to delete customer from Cloud SQL:', error);
+        res.status(500).json({ ok: false, error: 'Failed to delete customer from database.' });
       }
     },
   );

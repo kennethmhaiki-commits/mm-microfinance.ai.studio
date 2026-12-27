@@ -187,6 +187,7 @@ export const CapitalManagementView: React.FC<CapitalManagementViewProps> = ({
       settings: {
         ...capitalStore.settings,
         ...patch,
+        settingsVersion: 2,
       },
     };
     onSaveCapitalStore(nextStore);
@@ -360,16 +361,16 @@ export const CapitalManagementView: React.FC<CapitalManagementViewProps> = ({
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Mtaji Uliorudishwa</span>
+            <span className="text-xs font-medium text-slate-600">Marejesho Yaliyoongeza Mtaji</span>
             <TrendingUp className="w-4 h-4 text-sky-600" />
           </div>
           <div className="mt-2 text-xl font-bold font-mono-num text-slate-900">
-            {formatTZS(capitalSummary.principalRecovered)}
+            {formatTZS(capitalSummary.repaymentsAddedToCapital)}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            {capitalSummary.settings.includePrincipalRecovered
-              ? 'Unazunguka kwenye mfuko'
-              : 'Haujumuishwi kwenye mfuko'}
+            Mtaji: <span className="font-mono-num font-medium">{formatTZS(capitalSummary.principalRecovered)}</span>
+            {' · '}
+            Riba/Adhabu: <span className="font-mono-num font-medium">{formatTZS(capitalSummary.interestAndPenaltyEarned)}</span>
           </div>
         </div>
 

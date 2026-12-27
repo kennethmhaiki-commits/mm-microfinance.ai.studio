@@ -999,6 +999,11 @@ export const CollectionsReceiptsView: React.FC<CollectionsReceiptsViewProps> = (
                         <div className="text-xs text-slate-600">
                           {[loan?.loanTypeName, cust?.phone].filter(Boolean).join(' · ')}
                         </div>
+                        {loan && (
+                          <div className="text-[11px] font-mono-num font-medium text-emerald-800 mt-0.5 whitespace-nowrap">
+                            Mkopo: {formatDateSW(loan.startDate)} → {formatDateSW(loan.endDate)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-700">
                         <div className="font-medium">{getPaymentMethodLabel(rep.paymentMethod)}</div>

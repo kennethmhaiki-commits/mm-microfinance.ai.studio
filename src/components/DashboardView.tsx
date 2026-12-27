@@ -934,6 +934,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <td className="px-5 py-3 text-xs text-slate-700">
                         <div>{item.loan.loanTypeName}</div>
                         <div className="text-slate-500">Awamu #{item.periodNumber}</div>
+                        <div className="text-[11px] font-mono-num font-medium text-emerald-800 mt-0.5 whitespace-nowrap">
+                          {formatDateSW(item.loan.startDate)} → {formatDateSW(item.loan.endDate)}
+                        </div>
                       </td>
                       <td className="px-5 py-3 text-right font-mono-num font-bold text-slate-900">
                         {formatTZS(item.installmentRemaining)}
@@ -1062,6 +1065,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                         <div className="text-xs text-slate-600 font-mono-num">
                           {row.customer?.phone}
+                        </div>
+                        <div className="text-[11px] font-mono-num font-medium text-emerald-800 mt-0.5 whitespace-nowrap">
+                          Mkopo: {formatDateSW(row.loan.startDate)} → {formatDateSW(row.loan.endDate)}
                         </div>
                       </td>
                       <td className="px-5 py-3 text-slate-700 whitespace-nowrap">

@@ -164,3 +164,24 @@ export async function deleteRepaymentFromCloudSql(repaymentId: string): Promise<
     return false;
   }
 }
+
+export async function deleteCustomerFromCloudSql(
+  customerId: string,
+  loanIds: string[] = [],
+): Promise<boolean> {
+  const token = await getFirebaseIdToken();
+  if (!token || !customerId) return false;
+  try {
+    const res = await fetch(`/api/sql/customers/${encodeURIComponent(customerId)}`, {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ loanIds }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
